@@ -92,6 +92,7 @@ class TokenResponse(BaseModel):
 
 class RegistrationTicketResponse(BaseModel):
     registration_ticket: str
+    registration_code_required: bool
 
 
 def token_digest(token: str) -> str:
@@ -343,7 +344,10 @@ def verify_email(
 
     ticket = create_link(db, settings, link.email, REGISTER)
     db.commit()
-    return RegistrationTicketResponse(registration_ticket=ticket)
+    return RegistrationTicketResponse(
+        registration_ticket=ticket,
+        registration_code_required=bool(settings.registration_code),
+    )
 
 
 @router.post("/auth/register", status_code=status.HTTP_201_CREATED)

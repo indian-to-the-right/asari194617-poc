@@ -43,6 +43,8 @@ TestFlight は対象 SHA の宣言を読み、稼働中の API がすべての�
 
 開発側で型とテストを確認し、署名付きコミットのSHA、ネイティブ依存・設定の変更点、操作手順と期待結果を確認用チャットに送ります。確認担当は、ネイティブ依存や設定が変わった場合に対象コミットで新しいビルドを作り、iPhoneで動作を確認します。iOS 26以降ではライトとダークを切り替えてナビゲーションのLiquid Glassを確認します。メールリンクとパスキーの設定は [iOSの関連ドメインの確認手順](apple-association.md) を参照します。
 
+本番で初回登録を確認する場合は、メールリンクを送る前にアプリ用の招待コードを用意します。運用担当者は、TestFlightに参加済みの担当者へアプリ用コードを個別の安全な経路で案内してください。確認用チャット、Release、ログにはコードを書かず、iPhoneに直接入力します。登録済みのテストアカウントでメールログインとパスキーを確認する場合は、本人が受信できる登録済みのアドレスを使います。
+
 ## Xcodeからアップロードする
 
 手動で配布する場合は、CIを通過した `main` をMacでチェックアウトします。XcodeのSettings → Apple Accountsで、対象チームのApple Accountにサインインします。`mobile/` で `GOOGLE_MAPS_IOS_API_KEY` を環境変数に設定し、`npm ci` と `npx expo prebuild --platform ios` を実行します。`ios/` に生成された `.xcworkspace` を開き、Signing & Capabilitiesで対象チームとバンドルIDを確認します。Generalで最新の配布済み番号より大きいビルド番号を設定し、Product → Archiveでアーカイブします。Organizerの「Distribute App」で「TestFlight Internal Only」を選びます。Appleの処理後にApp Store Connectを開き、ビルドを「よりみちライド内部テスト」に追加します。 [AppleのXcode配布手順](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)

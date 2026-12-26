@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Keyboard } from 'react-native';
 
-import { ApiError, messageForError } from '../../api';
+import { ApiError, messageForError, type RegistrationTicket } from '../../api';
 import { useSession } from '../../session';
 import {
   Button,
@@ -9,12 +9,13 @@ import {
   ScreenHeader,
   State,
   TextField,
+  ThemedText,
   useTheme,
 } from '../../ui';
 import { AuthError, AuthPage } from './AuthPage';
 
 type RegisterProfileScreenProps = {
-  registrationTicket: string | null | undefined;
+  registrationTicket: RegistrationTicket;
   onComplete: () => void;
   onBack: () => void;
 };
@@ -33,14 +34,19 @@ export function RegisterProfileScreen({
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [invite, setInvite] = useState('');
+  const [inviteRejected, setInviteRejected] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
+  const inviteRequired =
+    registrationTicket.registration_code_required === true || inviteRejected;
+  const showInvite =
+    registrationTicket.registration_code_required !== false || inviteRequired;
 
   async function submit() {
-    if (!registrationTicket || submitting.current || expired) return;
+    if (submitting.current || expired) return;
     const normalizedUsername = username.trim().toLowerCase();
     const normalizedDisplayName = displayName.trim();
     const errors: FieldErrors = {};
@@ -54,7 +60,9 @@ export function RegisterProfileScreen({
     ) {
       errors.displayName = '表示名を1〜50文字で入力してください。';
     }
-    if (Array.from(invite).length > 128) {
+    if (inviteRequired && !invite.trim()) {
+      errors.invite = '招待担当者から案内されたコードを入力してください。';
+    } else if (showInvite && Array.from(invite).length > 128) {
       errors.invite = '招待コードを128文字以内で入力してください。';
     }
     setFieldErrors(errors);
@@ -66,10 +74,10 @@ export function RegisterProfileScreen({
     Keyboard.dismiss();
     try {
       await register({
-        registration_ticket: registrationTicket,
+        registration_ticket: registrationTicket.registration_ticket,
         username: normalizedUsername,
         display_name: normalizedDisplayName,
-        registration_code: invite || undefined,
+        registration_code: showInvite && invite ? invite : undefined,
       });
       onComplete();
     } catch (caught) {
@@ -81,7 +89,10 @@ export function RegisterProfileScreen({
       ) {
         setExpired(true);
       } else if (caught instanceof ApiError && caught.status === 403) {
-        setFieldErrors({ invite: '招待コードを確認して入力してください。' });
+        setInviteRejected(true);
+        setFieldErrors({
+          invite: 'コードを使えませんでした。招待担当者に確認してください。',
+        });
       } else if (caught instanceof ApiError && caught.status === 409) {
         setError(
           'メールアドレスかユーザー名がすでに使われています。ユーザー名を変えるか、メールでログインしてください。',
@@ -102,7 +113,7 @@ export function RegisterProfileScreen({
 
   return (
     <AuthPage>
-      {!registrationTicket || expired ? (
+      {expired ? (
         <State
           actionLabel="戻る"
           message="メールアドレスを入力して、新しいリンクを送ってください。"
@@ -113,6 +124,11 @@ export function RegisterProfileScreen({
         <>
           <ScreenHeader title="アカウントを作る" />
           <Card style={{ gap: spacing.md }}>
+            {inviteRequired ? (
+              <ThemedText>
+                登録には招待コードが必要です。持っていない場合は、招待担当者に確認してください。
+              </ThemedText>
+            ) : null}
             <TextField
               autoCapitalize="none"
               autoComplete="username"
@@ -139,23 +155,25 @@ export function RegisterProfileScreen({
               }}
               value={displayName}
             />
-            <TextField
-              autoCapitalize="none"
-              autoComplete="off"
-              autoCorrect={false}
-              editable={!busy}
-              error={fieldErrors.invite}
-              label="案内された招待コードを入力する"
-              maxLength={256}
-              onChangeText={(value) => {
-                setInvite(value);
-                clearError('invite');
-              }}
-              onSubmitEditing={() => void submit()}
-              returnKeyType="go"
-              secureTextEntry
-              value={invite}
-            />
+            {showInvite ? (
+              <TextField
+                autoCapitalize="none"
+                autoComplete="off"
+                autoCorrect={false}
+                editable={!busy}
+                error={fieldErrors.invite}
+                label="案内された招待コードを入力する"
+                maxLength={256}
+                onChangeText={(value) => {
+                  setInvite(value);
+                  clearError('invite');
+                }}
+                onSubmitEditing={() => void submit()}
+                returnKeyType="go"
+                secureTextEntry
+                value={invite}
+              />
+            ) : null}
             <AuthError message={error} />
             <Button
               label="アカウントを作る"

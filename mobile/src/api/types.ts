@@ -22,6 +22,7 @@ export interface AuthSession {
 
 export interface RegistrationTicket {
   registration_ticket: string;
+  registration_code_required?: boolean;
 }
 
 export type EmailVerification = AuthSession | RegistrationTicket;

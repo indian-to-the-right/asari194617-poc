@@ -154,7 +154,7 @@ function EmailForm({
       )}
       {!link && !sent ? (
         <ThemedText tone="muted" variant="small">
-          はじめての方も、届いたリンクからアカウントを作れます。
+          初めての方は、届いたリンクから登録します。招待を受けた方はコードをご用意ください。
         </ThemedText>
       ) : null}
       <AuthError message={error} />

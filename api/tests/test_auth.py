@@ -89,8 +89,10 @@ def test_sign_up_then_sign_in_uses_email_and_opaque_tokens(client, outbox, sessi
         assert row.token_digest == auth.token_digest(mail_token)
         assert row.token_digest != mail_token
 
-    ticket = verify(client, mail_token).json()["registration_ticket"]
-    data = register(client, ticket)
+    verification = verify(client, mail_token)
+    assert verification.status_code == 200
+    assert verification.json()["registration_code_required"] is False
+    data = register(client, verification.json()["registration_ticket"])
     assert data.status_code == 201
     account = data.json()
     assert account["user"] == {
@@ -131,10 +133,23 @@ def test_wrong_invite_leaves_ticket_available(client, outbox, monkeypatch):
         "settings",
         client.app.state.settings.model_copy(update={"registration_code": "試走会"}),
     )
-    ticket = ticket_for(client, outbox)
+    verification = verify(client, request_email(client, outbox))
+    assert verification.status_code == 200
+    body = verification.json()
+    assert body == {
+        "registration_ticket": body["registration_ticket"],
+        "registration_code_required": True,
+    }
+    assert "試走会" not in str(body)
+    ticket = body["registration_ticket"]
     assert register(client, ticket).status_code == 403
     assert register(client, ticket, registration_code="wrong").status_code == 403
-    assert register(client, ticket, registration_code="試走会").status_code == 201
+    account = register(client, ticket, registration_code="試走会")
+    assert account.status_code == 201
+    login = verify(client, request_email(client, outbox))
+    assert login.status_code == 200
+    assert login.json()["user"] == account.json()["user"]
+    assert "registration_code_required" not in login.json()
 
 
 def test_conflicting_username_leaves_ticket_available(client, outbox):

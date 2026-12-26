@@ -69,9 +69,12 @@ describe('the mobile API', () => {
 
   it('requests and verifies email links and keeps registration tickets distinct from sessions', async () => {
     const auth = { token: 'session', user };
-    const ticket = { registration_ticket: 'new-rider-ticket' };
+    const ticket = {
+      registration_ticket: 'new-rider-ticket',
+      registration_code_required: true,
+    };
     const registration = {
-      ...ticket,
+      registration_ticket: ticket.registration_ticket,
       username: user.username,
       display_name: user.display_name,
       registration_code: 'code',

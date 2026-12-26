@@ -1,6 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 
+import type { RegistrationTicket } from '@/api';
 import { EmailCallbackScreen, RegisterProfileScreen } from '@/features/account';
 import { emailTokenFromLink } from '@/features/home/emailToken';
 import { useOnboarding } from '@/features/onboarding';
@@ -13,7 +14,7 @@ export default function EmailVerifyRoute() {
   const linkToken = emailTokenFromLink(token, fragment);
   const [registration, setRegistration] = useState<{
     linkToken?: string;
-    ticket: string;
+    ticket: RegistrationTicket;
   }>();
   const { complete } = useOnboarding();
 

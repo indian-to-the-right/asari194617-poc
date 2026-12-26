@@ -23,7 +23,13 @@ def test_ios_requirements_are_supported_without_disclosing_configuration() -> No
     assert response.status_code == 200
     assert response.headers["cache-control"] == "private, no-store"
     assert response.json() == {
-        "capabilities": ["spots-v1", "posts-v1", "email-sign-in-v1", "passkeys-v1"]
+        "capabilities": [
+            "spots-v1",
+            "posts-v1",
+            "email-sign-in-v1",
+            "registration-policy-v1",
+            "passkeys-v1",
+        ]
     }
     assert required and set(required) <= set(response.json()["capabilities"])
 
