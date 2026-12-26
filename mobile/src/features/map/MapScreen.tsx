@@ -9,13 +9,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 
-import {
-  ApiError,
-  api,
-  messageForError,
-  spotCategoryNames,
-  type Spot,
-} from '../../api';
+import { api, messageForError, spotCategoryNames, type Spot } from '../../api';
 import { useSession } from '../../session';
 import {
   Button,
@@ -29,9 +23,10 @@ import {
   useTheme,
 } from '../../ui';
 import { MapPreview } from './MapPreview';
+import { loadMapSpots, selectMapSpot } from './mapSpots';
 
 type Props = {
-  spotId?: number;
+  spotId?: number | null;
   onBack?: () => void;
   onOpenSpot: (id: number) => void;
   onRequireAccount: () => void;
@@ -41,7 +36,14 @@ type SpotResult =
   { revision: number; spots: Spot[] } | { revision: number; error: string };
 
 export function MapScreen(props: Props) {
-  return <MapContent key={props.spotId ?? 'overview'} {...props} />;
+  return (
+    <MapContent
+      key={
+        props.spotId === undefined ? 'overview' : (props.spotId ?? 'invalid')
+      }
+      {...props}
+    />
+  );
 }
 
 function MapContent({ spotId, onBack, onOpenSpot, onRequireAccount }: Props) {
@@ -59,18 +61,7 @@ function MapContent({ spotId, onBack, onOpenSpot, onRequireAccount }: Props) {
 
     async function loadSpots() {
       try {
-        const spots = await api.listSpots({ limit: 100 }, undefined, signal);
-        if (spotId !== undefined && !spots.some((spot) => spot.id === spotId)) {
-          try {
-            const requestedSpot = await api.getSpot(spotId, undefined, signal);
-            spots.unshift(requestedSpot);
-          } catch (error) {
-            if (!(error instanceof ApiError && error.status === 404)) {
-              throw error;
-            }
-          }
-        }
-
+        const spots = await loadMapSpots(api, spotId, signal);
         if (!signal.aborted) {
           setResult({ revision, spots });
         }
@@ -91,8 +82,7 @@ function MapContent({ spotId, onBack, onOpenSpot, onRequireAccount }: Props) {
   const reload = () => setRevision((previous) => previous + 1);
   const refreshing = result?.revision !== revision;
   const spots = result && 'spots' in result ? result.spots : [];
-  const focusedSpot = spots.find((spot) => spot.id === selectedId);
-  const selectedSpot = focusedSpot ?? spots[0];
+  const { focusedSpot, selectedSpot } = selectMapSpot(spots, selectedId);
 
   return (
     <Screen
@@ -115,17 +105,19 @@ function MapContent({ spotId, onBack, onOpenSpot, onRequireAccount }: Props) {
         <ScreenHeader title="地図で探す" />
       )}
 
-      {selectedSpot ? (
+      {spots.length ? (
         <>
-          <MapPreview
-            height={Math.min(350, Math.max(145, Math.round(height * 0.34)))}
-            selectedSpot={selectedSpot}
-            focusedSpot={focusedSpot}
-            spots={spots}
-            onSelect={setSelectedId}
-            token={token}
-            onRequireAccount={onRequireAccount}
-          />
+          {selectedSpot ? (
+            <MapPreview
+              height={Math.min(350, Math.max(145, Math.round(height * 0.34)))}
+              selectedSpot={selectedSpot}
+              focusedSpot={focusedSpot}
+              spots={spots}
+              onSelect={setSelectedId}
+              token={token}
+              onRequireAccount={onRequireAccount}
+            />
+          ) : null}
 
           <FlatList
             accessibilityLabel="地図に載っているスポット"
@@ -143,34 +135,44 @@ function MapContent({ spotId, onBack, onOpenSpot, onRequireAccount }: Props) {
             }}
             ListHeaderComponent={
               <View style={{ gap: spacing.md, paddingBottom: spacing.xs }}>
-                <Card style={{ gap: spacing.md, padding: spacing.md }}>
-                  <View>
-                    <ThemedText variant="heading">
-                      {selectedSpot.name}
-                    </ThemedText>
-                    <ThemedText tone="muted" variant="small">
-                      {selectedSpot.region} /{' '}
-                      {spotCategoryNames[selectedSpot.category]}
-                    </ThemedText>
-                  </View>
-                  <Button
-                    label="詳細を見る"
-                    onPress={() => onOpenSpot(selectedSpot.id)}
-                    variant="secondary"
-                  />
-                </Card>
+                {selectedSpot ? (
+                  <Card style={{ gap: spacing.md, padding: spacing.md }}>
+                    <View>
+                      <ThemedText variant="heading">
+                        {selectedSpot.name}
+                      </ThemedText>
+                      <ThemedText tone="muted" variant="small">
+                        {selectedSpot.region} /{' '}
+                        {spotCategoryNames[selectedSpot.category]}
+                      </ThemedText>
+                    </View>
+                    <Button
+                      label="詳細を見る"
+                      onPress={() => onOpenSpot(selectedSpot.id)}
+                      variant="secondary"
+                    />
+                  </Card>
+                ) : (
+                  <ThemedText
+                    accessibilityRole="alert"
+                    accessibilityLiveRegion="polite"
+                  >
+                    指定されたスポットが見つかりませんでした。下の一覧から選び直してください。
+                  </ThemedText>
+                )}
                 <ThemedText accessibilityRole="header" variant="subheading">
                   スポットを選ぶ
                 </ThemedText>
               </View>
             }
             renderItem={({ item }) => {
-              const selected = item.id === selectedSpot.id;
+              const selected = item.id === selectedSpot?.id;
               const focused = item.id === focusedRowId;
               return (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
+                  aria-pressed={Platform.OS === 'web' ? selected : undefined}
                   onFocus={() => setFocusedRowId(item.id)}
                   onBlur={() => setFocusedRowId(undefined)}
                   onPress={() => setSelectedId(item.id)}
@@ -216,6 +218,8 @@ function MapContent({ spotId, onBack, onOpenSpot, onRequireAccount }: Props) {
           actionLabel="再読み込みする"
           onAction={reload}
         />
+      ) : selectedId !== undefined ? (
+        <State title="指定されたスポットが見つかりませんでした" />
       ) : (
         <State title="地図に表示するスポットがありません" />
       )}
