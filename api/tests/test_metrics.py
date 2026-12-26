@@ -1,0 +1,131 @@
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
+from threading import Barrier
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import event, select
+from sqlalchemy.exc import IntegrityError
+
+from app import metrics
+from app.db import commit_reaction
+from app.models import DailyMetric, Favorite, Post, Spot, User
+
+
+@pytest.fixture(autouse=True)
+def separate_connections(tmp_path, monkeypatch):
+    # Concurrent requests need separate DB connections, even in SQLite CI.
+    if not os.environ.get("TEST_DATABASE_URL"):
+        monkeypatch.setenv("TEST_DATABASE_URL", f"sqlite:///{tmp_path / 'metrics.db'}")
+
+
+@pytest.fixture(params=["favorite", "like"])
+def reaction(request, auth_header, session_factory):
+    with session_factory.begin() as db:
+        if request.param == "favorite":
+            spot = Spot(
+                name="海岸",
+                category="viewpoint",
+                region="新潟",
+                description="海",
+                latitude=37,
+                longitude=138,
+            )
+            db.add(spot)
+            db.flush()
+            return f"/v1/spots/{spot.id}/favorite", "favorite"
+        post = Post(body="海に到着", user_id=db.scalar(select(User.id)))
+        db.add(post)
+        db.flush()
+        return f"/v1/posts/{post.id}/like", "like"
+
+
+def totals(session_factory):
+    with session_factory() as db:
+        return {(row.day, row.metric): row.total for row in db.scalars(select(DailyMetric))}
+
+
+def test_count_only_state_changes_across_jst_midnight(
+    client, session_factory, auth_header, reaction
+):
+    path, metric = reaction
+    assert client.put(path).status_code == 401
+    assert client.delete(path, headers=auth_header).status_code == 204
+    assert totals(session_factory) == {}
+    midnight = datetime(2026, 12, 31, 15, tzinfo=UTC)
+
+    with patch.object(metrics, "datetime") as clock:
+        clock.now.side_effect = lambda tz: (midnight - timedelta(microseconds=1)).astimezone(tz)
+        for _ in range(2):
+            assert client.put(path, headers=auth_header).status_code == 204
+        clock.now.side_effect = midnight.astimezone
+        for _ in range(2):
+            assert client.delete(path, headers=auth_header).status_code == 204
+
+    assert totals(session_factory) == {
+        (date(2026, 12, 31), f"{metric}_added"): 1,
+        (date(2027, 1, 1), f"{metric}_removed"): 1,
+    }
+
+
+def test_concurrent_writes_count_distinct_changes(
+    client, session_factory, auth_header, create_test_user, reaction
+):
+    path, metric = reaction
+    other = create_test_user(username="second")
+    barrier = Barrier(3, timeout=5)
+
+    def submit(method, headers):
+        barrier.wait()
+        return client.request(method, path, headers=headers).status_code
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for method in ("PUT", "DELETE"):
+            futures = [pool.submit(submit, method, h) for h in [auth_header, auth_header, other]]
+            assert [f.result(timeout=10) for f in futures] == [204, 204, 204]
+
+    counts = totals(session_factory)
+    assert {name: value for (_, name), value in counts.items()} == {
+        f"{metric}_added": 2,
+        f"{metric}_removed": 2,
+    }
+
+
+def test_rollback_never_enqueues_a_count(client, session_factory, auth_header, reaction):
+    path, _ = reaction
+
+    @event.listens_for(session_factory, "after_flush")
+    def reject_write(_session, _context):
+        raise RuntimeError("aborted transaction")
+
+    with pytest.raises(RuntimeError, match="aborted transaction"):
+        client.put(path, headers=auth_header)
+
+    assert totals(session_factory) == {}
+
+
+def test_foreign_key_failure_is_not_a_duplicate(session_factory):
+    with session_factory() as db, pytest.raises(IntegrityError):
+        commit_reaction(db, Favorite(user_id=123, spot_id=999))
+
+
+def test_broken_metrics_do_not_rollback_changes(
+    client, session_factory, auth_header, reaction, caplog
+):
+    path, _ = reaction
+    DailyMetric.__table__.drop(client.app.state.engine)
+    assert client.put(path, headers=auth_header).status_code == 204
+    assert client.delete(path, headers=auth_header).status_code == 204
+    assert caplog.text.count("Daily metric unavailable") == 2
+
+
+def test_anonymous_totals_expire_on_next_write(client, session_factory):
+    assert set(DailyMetric.__table__.columns.keys()) == {"day", "metric", "total"}
+    today = date(2026, 12, 26)
+    expired = today - timedelta(days=90)
+    keep = expired + timedelta(days=1)
+    with session_factory.begin() as db:
+        db.add_all(DailyMetric(day=day, metric="like_added", total=2) for day in [expired, keep])
+    metrics._increment(client.app.state.engine, today, "favorite_added")
+    assert totals(session_factory) == {(keep, "like_added"): 2, (today, "favorite_added"): 1}

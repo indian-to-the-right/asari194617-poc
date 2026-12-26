@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     JSON,
@@ -110,6 +110,14 @@ class PasskeyChallenge(Base):
     consumed_at: Mapped[datetime | None] = mapped_column(utc_datetime)
 
 
+class DailyMetric(Base):
+    __tablename__ = "daily_metrics"
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    metric: Mapped[str] = mapped_column(String(32), primary_key=True)
+    total: Mapped[int] = mapped_column(BigInteger)
+
+
 class SearchTerm(Base):
     __tablename__ = "search_terms"
 
@@ -134,6 +142,7 @@ class Spot(Base):
             "category IN ('viewpoint', 'cafe', 'rest', 'onsen')", name="spot_valid_category"
         ),
         Index("ix_spots_category_region", "category", "region"),
+        Index("ix_spots_created_at_id", "created_at", "id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

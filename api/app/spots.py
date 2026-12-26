@@ -2,14 +2,15 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from unicodedata import normalize
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import ColumnElement, Select, and_, delete, func, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from .auth import current_user, optional_user, unauthorized
 from .config import Settings, get_settings
-from .db import Database, insert_if_absent
+from .db import Database, ReactionDatabase, commit_reaction
+from .metrics import count_after_commit
 from .models import Favorite, Post, SearchTerm, Spot, User
 
 router = APIRouter(tags=["spots"])
@@ -181,18 +182,24 @@ def require_spot(spot_id: int, db: Session) -> None:
 
 
 @router.put("/spots/{spot_id}/favorite", status_code=204)
-def save_spot(spot_id: SpotId, db: Database, user: SignedInUser) -> Response:
+def save_spot(
+    spot_id: SpotId, db: ReactionDatabase, user: SignedInUser, tasks: BackgroundTasks
+) -> Response:
     require_spot(spot_id, db)
-    insert_if_absent(
-        db, Favorite, values={"user_id": user.id, "spot_id": spot_id}, key_column="spot_id"
-    )
-    db.commit()
+    if commit_reaction(db, Favorite(user_id=user.id, spot_id=spot_id)):
+        count_after_commit(tasks, db, "favorite_added")
     return Response(status_code=204)
 
 
 @router.delete("/spots/{spot_id}/favorite", status_code=204)
-def unsave_spot(spot_id: SpotId, db: Database, user: SignedInUser) -> Response:
+def unsave_spot(
+    spot_id: SpotId, db: ReactionDatabase, user: SignedInUser, tasks: BackgroundTasks
+) -> Response:
     require_spot(spot_id, db)
-    db.execute(delete(Favorite).where(Favorite.user_id == user.id, Favorite.spot_id == spot_id))
+    result = db.execute(
+        delete(Favorite).where(Favorite.user_id == user.id, Favorite.spot_id == spot_id)
+    )
     db.commit()
+    if result.rowcount == 1:
+        count_after_commit(tasks, db, "favorite_removed")
     return Response(status_code=204)
