@@ -1,0 +1,17 @@
+[Unit]
+Description=Back up the Yorimichi Ride database
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=/mnt/geek-poc-backup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/geek-poc/backup-db.sh create
+TimeoutStartSec=60min
+EnvironmentFile=-/etc/geek-poc/backup.env
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/geek-poc /mnt/geek-poc-backup/yorimichi-db

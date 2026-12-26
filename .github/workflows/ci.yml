@@ -26,6 +26,9 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Verify database backup handling
+        working-directory: .
+        run: bash deploy/tests/backups.sh
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.3"
@@ -35,6 +38,8 @@ jobs:
       - run: uv sync --locked
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
+      - name: Verify rollback and retry after a failed API switch
+        run: bash ../deploy/tests/rollback.sh
       - run: uv run --no-sync pytest --cov=app --cov-report=term-missing --cov-fail-under=80
 
   mobile:
@@ -53,6 +58,7 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: mobile/package-lock.json
+      - run: node --test ../.github/scripts/check-testflight-api.test.mjs
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
@@ -110,6 +116,8 @@ jobs:
           set -euo pipefail
           uv sync --locked
           uv run --no-sync pytest
+      - name: Verify production Compose deployment checks
+        run: bash deploy/tests/compose-preflight.sh
       - name: Build the API container
         run: docker build --tag geek-poc-api:ci ./api
       - name: Migrate, seed, and start the API container
