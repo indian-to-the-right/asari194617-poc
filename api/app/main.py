@@ -5,12 +5,22 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
+from sqlalchemy import select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import association, auth, maps, passkeys, place_photos, social, spots
 from app.config import Settings
 from app.db import Database, build_engine, build_session_factory
+from app.models import Base
+
+# Resolve every mapped column in one round trip without reading any data.
+# A newer schema can have extra columns during an application rollback.
+schema_probe = union_all(
+    *(
+        select(1).select_from(select(table).limit(0).subquery())
+        for table in Base.metadata.tables.values()
+    )
+)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -63,7 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.get("/healthz", tags=["health"])
     def readiness(db: Database) -> dict[str, str]:
         try:
-            db.execute(text("SELECT 1"))
+            db.execute(schema_probe).close()
         except SQLAlchemyError as exc:
             raise HTTPException(status_code=503, detail="database unavailable") from exc
         return {"status": "ok"}
