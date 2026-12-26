@@ -32,7 +32,7 @@ export function TextField({
 }: TextFieldProps) {
   const { colors, radius, spacing } = useTheme();
   const [focused, setFocused] = useState(false);
-  const border = focused ? colors.primary : colors.border;
+  const border = focused ? colors.primary : colors.inputBorder;
 
   return (
     <View style={{ gap: spacing.xs }}>
