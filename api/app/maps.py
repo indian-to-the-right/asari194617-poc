@@ -5,7 +5,7 @@ import hmac
 from typing import Annotated
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from .auth import current_user
@@ -60,6 +60,7 @@ def _signed_url(spot: Spot, dark: bool, api_key: str, encoded_secret: str) -> st
 
 @router.get("/maps/static", response_model=MapImage)
 def spot_map_image(
+    request: Request,
     response: Response,
     db: Database,
     settings: Annotated[Settings, Depends(get_settings)],
@@ -73,11 +74,13 @@ def spot_map_image(
     api_key = settings.google_maps_api_key
     signing_secret = settings.google_maps_url_signing_secret
     if not api_key or not signing_secret:
+        request.state.failure_reason = "maps_config_missing"
         raise HTTPException(status_code=503, detail="Map images are unavailable")
 
     try:
         url = _signed_url(spot, dark, api_key, signing_secret)
     except ValueError:
+        request.state.failure_reason = "maps_signing_secret_invalid"
         raise HTTPException(status_code=503, detail="Map images are unavailable") from None
 
     response.headers["Cache-Control"] = "private, no-store"

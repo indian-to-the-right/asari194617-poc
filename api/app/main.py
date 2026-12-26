@@ -1,5 +1,10 @@
+import json
+import logging
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from time import perf_counter
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -45,15 +50,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_origins=settings.cors_origins,
             allow_methods=["GET", "POST", "PUT", "DELETE"],
             allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+            expose_headers=["X-Request-ID"],
         )
 
     @application.middleware("http")
-    async def disable_client_caching(
+    async def response_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        started = perf_counter()
+        # nginx replaces incoming IDs. Direct clients may omit the header.
+        request_id = request.headers.get("X-Request-ID", "")
+        if not re.fullmatch("[a-f0-9]{32}", request_id):
+            request_id = uuid4().hex
         response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
         if request.url.path.startswith("/v1/"):
             response.headers["Cache-Control"] = "private, no-store"
+        if reason := getattr(request.state, "failure_reason", None):
+            logging.getLogger(__name__).warning(
+                json.dumps(
+                    {
+                        "request_id": request_id,
+                        "reason": reason,
+                        "status": response.status_code,
+                        "duration_ms": round((perf_counter() - started) * 1000, 2),
+                    }
+                )
+            )
         return response
 
     @application.exception_handler(RequestValidationError)
