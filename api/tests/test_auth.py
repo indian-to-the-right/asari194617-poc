@@ -2,12 +2,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 from app import auth
-from app.main import create_app
-from app.models import AuthLink, AuthRateLimit, Base, SessionToken, User, utcnow
+from app.models import AuthLink, AuthRateLimit, SessionToken, User, utcnow
 
 EMAIL = "rider@example.org"
 
@@ -21,21 +19,6 @@ def outbox(monkeypatch):
 
     monkeypatch.setattr(auth, "send_sign_in_link", capture)
     return messages
-
-
-@pytest.fixture
-def concurrent_client(client, tmp_path):
-    if client.app.state.engine.dialect.name != "sqlite":
-        yield client
-        return
-
-    settings = client.app.state.settings.model_copy(
-        update={"database_url": f"sqlite:///{tmp_path / 'auth_race.db'}"}
-    )
-    application = create_app(settings)
-    Base.metadata.create_all(application.state.engine)
-    with TestClient(application) as threaded_client:
-        yield threaded_client
 
 
 def bearer(token):

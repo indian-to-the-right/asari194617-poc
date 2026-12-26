@@ -1,5 +1,6 @@
 import os
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -64,3 +65,19 @@ def create_test_user(session_factory: sessionmaker[Session]) -> Callable[..., di
 @pytest.fixture
 def auth_header(create_test_user: Callable[..., dict[str, str]]) -> dict[str, str]:
     return create_test_user()
+
+
+@pytest.fixture
+def concurrent_client(client: TestClient, tmp_path: Path) -> Iterator[TestClient]:
+    """Use the configured database, giving in-memory SQLite a file for separate connections."""
+    if client.app.state.engine.dialect.name != "sqlite":
+        yield client
+        return
+
+    settings = client.app.state.settings.model_copy(
+        update={"database_url": f"sqlite:///{tmp_path / 'concurrent.db'}"}
+    )
+    application = create_app(settings)
+    Base.metadata.create_all(application.state.engine)
+    with TestClient(application) as threaded_client:
+        yield threaded_client
