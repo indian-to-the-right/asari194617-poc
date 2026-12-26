@@ -69,6 +69,7 @@ function DiscoverContent({
 
   return (
     <Screen
+      contentInsetAdjustmentBehavior="always"
       edges={['top', 'left', 'right']}
       refreshControl={
         <RefreshControl
@@ -158,6 +159,7 @@ function DiscoverContent({
             loadPhoto={index < 3}
             onOpen={() => {
               Keyboard.dismiss();
+              results.visit(spot.id);
               onOpenSpot(spot.id);
             }}
             onToggleSaved={() => {
