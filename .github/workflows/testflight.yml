@@ -38,7 +38,7 @@ jobs:
     name: Verify the revision, main CI, and the production API
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     outputs:
       commit: ${{ steps.revision.outputs.commit }}
     permissions:
@@ -121,26 +121,30 @@ jobs:
             fi
           done
 
-      - name: Wait for the production API and iOS association
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Read API requirements from the exact iOS revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.revision.outputs.commit }}
         run: |
           set -euo pipefail
-          api=https://api.geek-poc.asari194617.com
-          app="$APPLE_TEAM_ID.com.asari194617.geekpoc"
-          for poll in {1..25}; do
-            if curl --fail --silent --show-error --max-time 5 "$api/healthz" |
-              jq -e '.status == "ok"' >/dev/null &&
-              curl --fail --silent --show-error --max-time 5 "$api/.well-known/apple-app-site-association" |
-              jq -e --arg app "$app" '
-                (.webcredentials.apps | index($app) != null) and
-                any(.applinks.details[]; (.appIDs | index($app) != null) and
-                  any(.components[]; .["/"] == "/auth/verify"))
-              ' >/dev/null; then
-              exit 0
-            fi
-            if [[ "$poll" != 25 ]]; then sleep 15; fi
-          done
-          echo "::error::The production API or iOS association is unavailable."
-          exit 1
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "/repos/$GITHUB_REPOSITORY/contents/mobile/api-requirements.json?ref=$COMMIT" \
+            >"$RUNNER_TEMP/api-requirements.json" || {
+              echo "::error::Cannot read mobile/api-requirements.json for $COMMIT."
+              exit 1
+            }
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Wait for the required production API features and iOS association
+        run: node .github/scripts/check-testflight-api.mjs "$RUNNER_TEMP/api-requirements.json"
 
   upload:
     name: Upload iOS build to TestFlight
@@ -153,6 +157,11 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+    env:
+      ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+      ASC_BETA_GROUP_ID: ${{ vars.ASC_BETA_GROUP_ID }}
+      ASC_API_KEY_ID: ${{ vars.ASC_API_KEY_ID }}
+      ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
     defaults:
       run:
         working-directory: mobile
@@ -162,11 +171,23 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
 
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: testflight-workflow
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: mobile/package-lock.json
+
+      - name: Verify the internal TestFlight group
+        env:
+          ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
+        run: node ../testflight-workflow/.github/scripts/assign-testflight-build.mjs --check-group
 
       - name: Install mobile dependencies
         run: npm ci
@@ -185,44 +206,23 @@ jobs:
           pod install --project-directory=ios
 
       - name: Archive, sign, and upload for internal TestFlight testing
+        id: archive
         env:
           GOOGLE_MAPS_IOS_API_KEY: ${{ secrets.GOOGLE_MAPS_IOS_API_KEY }}
           ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
-          ASC_API_KEY_ID: ${{ vars.ASC_API_KEY_ID }}
-          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_APP_STORE_PROFILE: ${{ secrets.IOS_APP_STORE_PROFILE }}
+        run: bash ../testflight-workflow/.github/scripts/archive-testflight.sh
+
+      - name: Wait for Apple and assign the uploaded build
+        timeout-minutes: 22
+        env:
+          ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
+          IOS_APP_VERSION: ${{ steps.archive.outputs.app_version }}
+          IOS_BUILD_NUMBER: ${{ steps.archive.outputs.build_number }}
         run: |
           set -euo pipefail
-          if ! [[ -n "$ASC_API_KEY" && "$ASC_API_KEY_ID" =~ ^[A-Z0-9]{10}$ &&
-              "$ASC_ISSUER_ID" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
-            echo "::error::Set the App Store Connect team key, key ID, and issuer ID on the testflight environment."
-            exit 1
-          fi
-
-          umask 077
-          private_dir="$(mktemp -d "$RUNNER_TEMP/testflight.XXXXXXXX")"
-          trap 'rm -rf -- "$private_dir"' EXIT
-          key_file="$private_dir/AuthKey_$ASC_API_KEY_ID.p8"
-          archive="$private_dir/YorimichiRide.xcarchive"
-          options="$private_dir/ExportOptions.plist"
-          printf '%s\n' "$ASC_API_KEY" >"$key_file"
-          unset ASC_API_KEY
-          auth=(-allowProvisioningUpdates -authenticationKeyPath "$key_file"
-            -authenticationKeyID "$ASC_API_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
-
-          build_number="$((1000 + GITHUB_RUN_NUMBER)).$GITHUB_RUN_ATTEMPT"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" ios/app/Info.plist
-          xcodebuild archive -workspace ios/app.xcworkspace -scheme app -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath "$archive" "${auth[@]}" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
-            CURRENT_PROJECT_VERSION="$build_number"
-
-          plutil -create xml1 "$options"
-          plutil -insert method -string app-store-connect "$options"
-          plutil -insert destination -string upload "$options"
-          plutil -insert teamID -string "$APPLE_TEAM_ID" "$options"
-          plutil -insert signingStyle -string automatic "$options"
-          plutil -insert manageAppVersionAndBuildNumber -bool NO "$options"
-          plutil -insert testFlightInternalTestingOnly -bool YES "$options"
-          xcodebuild -exportArchive -archivePath "$archive" -exportPath "$private_dir/export" \
-            -exportOptionsPlist "$options" "${auth[@]}"
-          printf 'Uploaded iOS build %s to internal TestFlight.\n' "$build_number" >>"$GITHUB_STEP_SUMMARY"
+          node ../testflight-workflow/.github/scripts/assign-testflight-build.mjs
+          printf 'Assigned iOS build %s (%s) to the configured internal group.\n' \
+            "$IOS_APP_VERSION" "$IOS_BUILD_NUMBER" >>"$GITHUB_STEP_SUMMARY"

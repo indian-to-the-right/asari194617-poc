@@ -16,8 +16,10 @@ SEARCH_SEED_NAME = "niigata-search-v1"
 PLACE_ID_SEED_NAME = "niigata-place-ids-v1"
 
 # Geographic coordinates and facilities follow the sources linked in the runbook.
+# Keys identify fixtures across renames. They are not database or provider IDs.
 SPOTS = (
     {
+        "key": "kakudahama",
         "name": "角田浜",
         "category": "viewpoint",
         "region": "新潟市西蒲区",
@@ -29,6 +31,7 @@ SPOTS = (
         "google_place_id": "ChIJU8Qpdmbq9F8RduUT9fTyZCU",
     },
     {
+        "key": "sorairo-kugami",
         "name": "道の駅 SORAIRO 国上",
         "category": "rest",
         "region": "燕市",
@@ -40,6 +43,7 @@ SPOTS = (
         "google_place_id": "ChIJNwfNRS_l9F8R-nzlFGDD4Ys",
     },
     {
+        "key": "tsubame-coffee",
         "name": "ツバメコーヒー",
         "category": "cafe",
         "region": "燕市",
@@ -51,6 +55,7 @@ SPOTS = (
         "google_place_id": "ChIJf_AzjtDl9F8RexL7QPB2n1I",
     },
     {
+        "key": "jonnobikan",
         "name": "福寿温泉 じょんのび館",
         "category": "onsen",
         "region": "新潟市西蒲区",
@@ -62,6 +67,7 @@ SPOTS = (
         "google_place_id": "ChIJKX2e32_p9F8RGChwSktVoXY",
     },
     {
+        "key": "happodai",
         "name": "八方台いこいの森",
         "category": "viewpoint",
         "region": "長岡市",
@@ -80,36 +86,36 @@ RIDERS = {
     "sample_kei": "ケイ",
 }
 
-# Hours before the first seed run, author, optional spot, example ride note.
+# Hours before the first seed run, author, optional spot key, example ride note.
 POSTS = (
     (
         1,
         "sample_nao",
-        "角田浜",
+        "kakudahama",
         "海沿いを走ったあと、浜まで歩いて灯台を見てきました。風が強かったので早めに切り上げました。",
     ),
     (
         4,
         "sample_miki",
-        "道の駅 SORAIRO 国上",
+        "sorairo-kugami",
         "燕方面へ向かう途中、足湯で休みました。長く走る日もここで一度休憩すると楽でした。",
     ),
     (
         18,
         "sample_kei",
-        "ツバメコーヒー",
+        "tsubame-coffee",
         "昼すぎにコーヒーを飲んで、次に寄る場所を決めました。店内の本棚も見てきました。",
     ),
     (
         28,
         "sample_miki",
-        "福寿温泉 じょんのび館",
+        "jonnobikan",
         "帰りに温泉へ寄りました。予備の靴下を持っていったので、湯上がりに履き替えられました。",
     ),
     (
         42,
         "sample_nao",
-        "八方台いこいの森",
+        "happodai",
         "開場期間を確認してから立ち寄りました。停めてから広場を散策しました。",
     ),
     (
@@ -157,7 +163,13 @@ def seed_once(session: Session, name: str, populate: Callable[[Session], None]) 
 
 def populate_spots_and_posts(session: Session) -> None:
     now = utcnow()
-    spots = {data["name"]: Spot(**data) for data in SPOTS}
+    spots: dict[str, Spot] = {}
+    for fixture in SPOTS:
+        fields = fixture.copy()
+        key = fields.pop("key")
+        if key in spots:
+            raise ValueError(f"Duplicate spot fixture key: {key}")
+        spots[key] = Spot(**fields)
     riders = {
         username: User(
             username=username, display_name=display_name, created_at=now - timedelta(days=4)
@@ -170,11 +182,11 @@ def populate_spots_and_posts(session: Session) -> None:
     session.add_all(
         Post(
             user_id=riders[author].id,
-            spot_id=spots[name].id if name is not None else None,
+            spot_id=spots[spot_key].id if spot_key is not None else None,
             body=body,
             created_at=now - timedelta(hours=hours),
         )
-        for hours, author, name, body in POSTS
+        for hours, author, spot_key, body in POSTS
     )
 
 
@@ -191,7 +203,9 @@ def populate_search_terms(session: Session) -> None:
 
 def populate_place_ids(session: Session) -> None:
     for fixture in SPOTS:
-        fingerprint = {key: value for key, value in fixture.items() if key != "google_place_id"}
+        fingerprint = {
+            key: value for key, value in fixture.items() if key not in {"key", "google_place_id"}
+        }
         candidates = session.scalars(
             select(Spot)
             .where(Spot.name == fixture["name"], Spot.region == fixture["region"])

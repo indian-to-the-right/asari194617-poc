@@ -1,0 +1,12 @@
+[Unit]
+Description=Check that the Yorimichi Ride backup is recent
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/geek-poc/backup-db.sh check
+TimeoutStartSec=2min
+EnvironmentFile=-/etc/geek-poc/backup.env
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict

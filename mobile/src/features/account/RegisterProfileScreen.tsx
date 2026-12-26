@@ -19,9 +19,7 @@ type RegisterProfileScreenProps = {
   onBack: () => void;
 };
 
-type FieldErrors = Partial<
-  Record<'username' | 'displayName' | 'invite', string>
->;
+type FieldErrors = Partial<Record<'username' | 'displayName', string>>;
 
 export function RegisterProfileScreen({
   registrationTicket,
@@ -32,7 +30,6 @@ export function RegisterProfileScreen({
   const { spacing } = useTheme();
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [invite, setInvite] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
@@ -54,9 +51,6 @@ export function RegisterProfileScreen({
     ) {
       errors.displayName = '表示名を1〜50文字で入力してください。';
     }
-    if (Array.from(invite).length > 128) {
-      errors.invite = '招待コードを128文字以内で入力してください。';
-    }
     setFieldErrors(errors);
     setError(null);
     if (Object.keys(errors).length) return;
@@ -69,7 +63,6 @@ export function RegisterProfileScreen({
         registration_ticket: registrationTicket,
         username: normalizedUsername,
         display_name: normalizedDisplayName,
-        registration_code: invite || undefined,
       });
       onComplete();
     } catch (caught) {
@@ -80,8 +73,6 @@ export function RegisterProfileScreen({
           caught.status === 410)
       ) {
         setExpired(true);
-      } else if (caught instanceof ApiError && caught.status === 403) {
-        setFieldErrors({ invite: '招待コードを確認して入力してください。' });
       } else if (caught instanceof ApiError && caught.status === 409) {
         setError(
           'メールアドレスかユーザー名がすでに使われています。ユーザー名を変えるか、メールでログインしてください。',
@@ -138,23 +129,8 @@ export function RegisterProfileScreen({
                 clearError('displayName');
               }}
               value={displayName}
-            />
-            <TextField
-              autoCapitalize="none"
-              autoComplete="off"
-              autoCorrect={false}
-              editable={!busy}
-              error={fieldErrors.invite}
-              label="案内された招待コードを入力する"
-              maxLength={256}
-              onChangeText={(value) => {
-                setInvite(value);
-                clearError('invite');
-              }}
               onSubmitEditing={() => void submit()}
               returnKeyType="go"
-              secureTextEntry
-              value={invite}
             />
             <AuthError message={error} />
             <Button
