@@ -4,19 +4,51 @@ export interface User {
   display_name: string;
 }
 
-export interface Credentials {
-  username: string;
-  password: string;
+export interface AccountPublic extends User {
+  has_email: boolean;
 }
 
-export interface Registration extends Credentials {
+export interface Registration {
+  registration_ticket: string;
+  username: string;
   display_name: string;
   registration_code?: string;
 }
 
 export interface AuthSession {
   token: string;
-  user: User;
+  user: AccountPublic;
+}
+
+export interface RegistrationTicket {
+  registration_ticket: string;
+}
+
+export type EmailVerification = AuthSession | RegistrationTicket;
+
+interface PasskeyChallenge<T> {
+  challenge_id: string;
+  options: T;
+}
+
+export type PasskeyRegistrationOptions =
+  PasskeyChallenge<PublicKeyCredentialCreationOptionsJSON>;
+export type PasskeyLoginOptions =
+  PasskeyChallenge<PublicKeyCredentialRequestOptionsJSON>;
+
+export interface PasskeyVerification {
+  challenge_id: string;
+  credential: object;
+}
+
+export interface PasskeyRegistrationVerification extends PasskeyVerification {
+  name?: string;
+}
+
+export interface Passkey {
+  id: number;
+  name: string | null;
+  created_at: string;
 }
 
 export type SpotCategory = 'viewpoint' | 'cafe' | 'rest' | 'onsen';
@@ -41,6 +73,17 @@ export interface Spot {
   created_at: string;
   saved: boolean;
   post_count: number;
+  has_photo?: boolean;
+}
+
+export interface SpotPhoto {
+  url: string;
+  attributions: {
+    display_name: string;
+    uri: string | null;
+    photo_uri: string | null;
+  }[];
+  google_maps_uri: string;
 }
 
 interface Page {
@@ -59,7 +102,10 @@ export interface Post {
   id: number;
   body: string;
   author: User;
-  spot: Pick<Spot, 'id' | 'name'> | null;
+  spot:
+    | (Pick<Spot, 'id' | 'name'> &
+        Partial<Pick<Spot, 'latitude' | 'longitude'>>)
+    | null;
   created_at: string;
   like_count: number;
   liked: boolean;
@@ -67,6 +113,11 @@ export interface Post {
 
 export interface PostFilters extends Page {
   spot_id?: number;
+  located?: boolean;
+  before_id?: number;
+  before_created_at?: string;
+  after_id?: number;
+  after_created_at?: string;
 }
 
 export interface NewPost {

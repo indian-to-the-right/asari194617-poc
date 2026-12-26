@@ -37,6 +37,11 @@ export default function RootLayout() {
         >
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="spots/[id]" />
+          <Stack.Screen name="map" />
+          <Stack.Screen name="routes" />
+          <Stack.Screen name="onboarding" />
+          <Stack.Screen name="auth/start" />
+          <Stack.Screen name="auth/verify" />
         </Stack>
       </SessionProvider>
     </ThemeProvider>

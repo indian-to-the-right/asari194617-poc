@@ -21,9 +21,9 @@
 2. ワークフローが同じコミットのCIを確認し、EASの `testflight` プロファイルでiOSアプリをビルドします。EASがビルド番号を増やし、完成したビルドのIDを指定してApp Store Connectにアップロードします。
 3. Appleの処理後にApp Store Connectで対象アプリの「TestFlight」を開きます。表示されたビルド番号を照合し、内部テスターグループに追加します。テスターは招待からTestFlightアプリを開きます。 [Appleの内部テスター向け手順](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers)
 
-## シミュレーターで確認する
+## iPhoneで確認する
 
-XcodeとiOSランタイムがあるMacの `mobile/` で `npm ci` を実行し、`npm run ios` で開きます。ローカルAPIに接続する場合は、実行時に `EXPO_PUBLIC_API_URL=http://127.0.0.1:8000` を指定します。表示モードを切り替え、スポット検索・詳細・投稿・保存の各画面を確認します。iOS 26以降ではナビゲーションのLiquid Glassも確認します。
+開発側で型とテストを確認し、署名付きコミットのSHA、ネイティブ依存・設定の変更点、操作手順と期待結果を確認用チャットに送ります。確認担当は、ネイティブ依存や設定が変わった場合に対象コミットで新しいビルドを作り、iPhoneで動作を確認します。iOS 26以降ではライトとダークを切り替えてナビゲーションのLiquid Glassを確認します。メールリンクとパスキーの設定は [iOSの関連ドメインの確認手順](apple-association.md) を参照します。
 
 ## Xcodeからアップロードする
 

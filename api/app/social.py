@@ -3,8 +3,8 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Response, status
-from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import delete, func, literal, select
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from sqlalchemy import and_, delete, func, literal, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -16,6 +16,7 @@ router = APIRouter(tags=["social"])
 SignedInUser = Annotated[User, Depends(current_user)]
 Viewer = Annotated[User | None, Depends(optional_user)]
 PostId = Annotated[int, Path(gt=0, le=2_147_483_647)]
+QueryId = Annotated[int | None, Query(gt=0, le=2_147_483_647)]
 PostBody = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 ReportReason = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
@@ -32,8 +33,12 @@ class ReportCreate(BaseModel):
 
 
 class PostSpot(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     name: str
+    latitude: float
+    longitude: float
 
 
 class PostPublic(BaseModel):
@@ -51,7 +56,7 @@ def _public(post: Post, like_count: int, liked: bool) -> PostPublic:
         id=post.id,
         body=post.body,
         author=UserPublic.model_validate(post.user),
-        spot=PostSpot(id=post.spot.id, name=post.spot.name) if post.spot else None,
+        spot=PostSpot.model_validate(post.spot) if post.spot else None,
         created_at=post.created_at.replace(tzinfo=UTC),
         like_count=like_count,
         liked=liked,
@@ -81,13 +86,33 @@ def _posts_for_viewer(viewer_id: int | None):
     return select(Post, like_count, liked).options(joinedload(Post.user), joinedload(Post.spot))
 
 
+def _post_boundary(
+    created_at: datetime | None, post_id: int | None, direction: str
+) -> tuple[datetime, int] | None:
+    if created_at is None and post_id is None:
+        return None
+    if created_at is None or post_id is None:
+        raise HTTPException(
+            status_code=422, detail=f"Provide {direction}_id and {direction}_created_at together"
+        )
+    try:
+        return created_at.astimezone(UTC).replace(tzinfo=None), post_id
+    except OverflowError as error:
+        raise HTTPException(status_code=422, detail=f"Invalid {direction}_created_at") from error
+
+
 @router.get("/posts")
 def list_posts(
     db: Database,
     viewer: Viewer,
-    spot_id: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
+    spot_id: QueryId = None,
+    located: bool = False,
     limit: Annotated[int, Query(ge=1, le=100)] = 40,
     offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+    before_id: QueryId = None,
+    before_created_at: AwareDatetime | None = None,
+    after_id: QueryId = None,
+    after_created_at: AwareDatetime | None = None,
 ) -> list[PostPublic]:
     statement = (
         _posts_for_viewer(viewer.id if viewer else None)
@@ -97,6 +122,24 @@ def list_posts(
     )
     if spot_id is not None:
         statement = statement.where(Post.spot_id == spot_id)
+    if located:
+        statement = statement.where(Post.spot_id.is_not(None))
+    if before := _post_boundary(before_created_at, before_id, "before"):
+        created_at, anchor_id = before
+        statement = statement.where(
+            or_(
+                Post.created_at < created_at,
+                and_(Post.created_at == created_at, Post.id < anchor_id),
+            )
+        )
+    if after := _post_boundary(after_created_at, after_id, "after"):
+        created_at, anchor_id = after
+        statement = statement.where(
+            or_(
+                Post.created_at > created_at,
+                and_(Post.created_at == created_at, Post.id > anchor_id),
+            )
+        )
     return [_public(post, count, is_liked) for post, count, is_liked in db.execute(statement)]
 
 

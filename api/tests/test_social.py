@@ -5,11 +5,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event, select
+from sqlalchemy import event, select, update
 
+from app.auth import issue_session
 from app.config import Settings
 from app.main import create_app
-from app.models import Base, Post, PostLike, PostReport, Spot
+from app.models import Base, Post, PostLike, PostReport, Spot, User
 
 
 @pytest.fixture
@@ -31,17 +32,8 @@ def spot(session_factory):
 
 
 @pytest.fixture
-def other_header(client):
-    response = client.post(
-        "/v1/auth/register",
-        json={
-            "username": "second_rider",
-            "display_name": "もう一人のライダー",
-            "password": "second-rider-long-password",
-        },
-    )
-    assert response.status_code == 201
-    return {"Authorization": f"Bearer {response.json()['token']}"}
+def other_header(create_test_user):
+    return create_test_user(username="second_rider", display_name="もう一人のライダー")
 
 
 def create_post(client, auth_header, body="海沿いを走りました。", spot_id=None):
@@ -58,7 +50,12 @@ def test_feed_orders_posts_and_filters_by_spot(client, auth_header, spot):
     stop_post = create_post(client, auth_header, "  景色を撮りました。  ", spot)
     general_post = create_post(client, auth_header)
     assert stop_post["body"] == "景色を撮りました。"
-    assert stop_post["spot"] == {"id": spot, "name": "シーサイドライン"}
+    assert stop_post["spot"] == {
+        "id": spot,
+        "name": "シーサイドライン",
+        "latitude": 37.84,
+        "longitude": 138.84,
+    }
     assert set(stop_post["author"]) == {"id", "username", "display_name"}
     assert datetime.fromisoformat(stop_post["created_at"]).tzinfo == UTC
     assert stop_post["like_count"] == 0
@@ -68,6 +65,78 @@ def test_feed_orders_posts_and_filters_by_spot(client, auth_header, spot):
     assert client.get("/v1/posts", params={"limit": 1, "offset": 1}).json() == [stop_post]
     assert client.get("/v1/posts", params={"spot_id": spot}).json() == [stop_post]
     assert client.get("/v1/posts", params={"spot_id": spot + 1}).json() == []
+
+
+def test_map_feed_only_pages_posts_at_registered_spots(client, auth_header, spot, session_factory):
+    older = create_post(client, auth_header, "海岸で休憩しました。", spot)
+    newer = create_post(client, auth_header, "波が穏やかでした。", spot)
+    unlinked = create_post(client, auth_header)
+
+    assert client.get("/v1/posts", params={"located": False}).json() == [unlinked, newer, older]
+    assert client.get("/v1/posts", params={"located": True}).json() == [newer, older]
+    assert client.get("/v1/posts", params={"located": True, "limit": 1, "offset": 1}).json() == [
+        older
+    ]
+    assert client.get("/v1/posts", params={"located": True, "spot_id": spot}).json() == [
+        newer,
+        older,
+    ]
+
+    with session_factory() as db:
+        db.delete(db.get(Spot, spot))
+        db.commit()
+    assert client.get("/v1/posts", params={"located": True}).json() == []
+    assert client.get("/v1/posts").json() == [
+        unlinked,
+        {**newer, "spot": None},
+        {**older, "spot": None},
+    ]
+
+
+def test_feed_cursors_follow_timestamp_and_id_even_after_anchor_is_deleted(
+    client, auth_header, session_factory
+):
+    oldest, same_time_lower, newest, same_time_higher = [
+        create_post(client, auth_header, f"走行記録 {number}")["id"] for number in range(4)
+    ]
+    timestamps = {
+        oldest: datetime(2026, 1, 1, 10),
+        same_time_lower: datetime(2026, 1, 1, 11, 0, 0, 123456),
+        newest: datetime(2026, 1, 1, 12),
+        same_time_higher: datetime(2026, 1, 1, 11, 0, 0, 123456),
+    }
+    with session_factory() as db:
+        for post_id, created_at in timestamps.items():
+            db.execute(update(Post).where(Post.id == post_id).values(created_at=created_at))
+        db.commit()
+
+    first_page = client.get("/v1/posts", params={"limit": 2}).json()
+    assert [post["id"] for post in first_page] == [newest, same_time_higher]
+    anchor = first_page[-1]
+    newer = client.get(
+        "/v1/posts",
+        params={"after_id": same_time_lower, "after_created_at": anchor["created_at"]},
+    ).json()
+    assert [post["id"] for post in newer] == [newest, same_time_higher]
+
+    assert client.delete(f"/v1/posts/{anchor['id']}", headers=auth_header).status_code == 204
+
+    older = client.get(
+        "/v1/posts",
+        params={"before_id": anchor["id"], "before_created_at": anchor["created_at"]},
+    ).json()
+    assert [post["id"] for post in older] == [same_time_lower, oldest]
+
+    between = client.get(
+        "/v1/posts",
+        params={
+            "before_id": newest,
+            "before_created_at": first_page[0]["created_at"],
+            "after_id": oldest,
+            "after_created_at": "2026-01-01T19:00:00+09:00",
+        },
+    ).json()
+    assert [post["id"] for post in between] == [same_time_lower]
 
 
 def test_post_retries_reuse_the_original_and_scope_keys_to_author(
@@ -110,6 +179,16 @@ def test_concurrent_post_retries_create_only_one_row(tmp_path):
     )
     Base.metadata.create_all(application.state.engine)
     both_writers = Barrier(2, timeout=5)
+    with application.state.session_factory() as db:
+        user = User(
+            username="concurrent_rider",
+            display_name="テストライダー",
+            email="concurrent_rider@example.test",
+        )
+        db.add(user)
+        db.flush()
+        token = issue_session(db, user.id, 336)
+        db.commit()
 
     @event.listens_for(application.state.session_factory, "before_flush")
     def synchronize_post_writes(session, _context, _instances):
@@ -117,12 +196,6 @@ def test_concurrent_post_retries_create_only_one_row(tmp_path):
             both_writers.wait()
 
     with TestClient(application) as client:
-        credentials = {
-            "username": "concurrent_rider",
-            "display_name": "テストライダー",
-            "password": "test-rider-strong-password",
-        }
-        token = client.post("/v1/auth/register", json=credentials).json()["token"]
         headers = {"Authorization": f"Bearer {token}", "Idempotency-Key": str(uuid4())}
 
         def submit():
@@ -229,6 +302,10 @@ def test_social_missing_resources(client, auth_header, method, path, payload):
         ("GET", "/v1/posts?spot_id=0", None),
         ("GET", "/v1/posts?limit=101", None),
         ("GET", "/v1/posts?offset=-1", None),
+        ("GET", "/v1/posts?before_id=1", None),
+        ("GET", "/v1/posts?after_created_at=2026-01-01T19%3A00%3A00Z", None),
+        ("GET", "/v1/posts?before_id=1&before_created_at=2026-01-01T19%3A00%3A00", None),
+        ("GET", "/v1/posts?after_id=1&after_created_at=0001-01-01T00%3A00%3A00%2B01%3A00", None),
     ],
 )
 def test_social_validation(client, auth_header, method, path, payload):

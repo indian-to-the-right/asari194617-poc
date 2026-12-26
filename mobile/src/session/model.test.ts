@@ -1,11 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ApiError } from '../api';
+import { ApiError, type EmailVerification, type Registration } from '../api';
 import { createSessionModel } from './model';
 
-const user = { id: 1, username: 'rider', display_name: 'ライダー' };
-const credentials = { username: user.username, password: 'example-password' };
+const user = {
+  id: 1,
+  username: 'rider',
+  display_name: 'ライダー',
+  has_email: true,
+};
 const session = { token: 'fresh-token', user };
+const registration = {
+  registration_ticket: 'verified-email-ticket',
+  username: user.username,
+  display_name: user.display_name,
+  registration_code: 'code',
+};
 
 function fixture(savedToken: string | null = null) {
   let stored = savedToken;
@@ -20,16 +30,22 @@ function fixture(savedToken: string | null = null) {
   };
   const client = {
     getMe: vi.fn(async (_token: string, _signal?: AbortSignal) => user),
-    login: vi.fn(async (_input: typeof credentials) => session),
-    register: vi.fn(
-      async (_input: typeof credentials & { display_name: string }) => session,
+    requestEmail: vi.fn(async (_email: string) => {}),
+    requestEmailLink: vi.fn(async (_email: string, _token: string) => {}),
+    verifyEmail: vi.fn(
+      async (
+        _token: string,
+        _sessionToken?: string | null,
+      ): Promise<EmailVerification> => session,
     ),
+    register: vi.fn(async (_input: Registration) => session),
     logout: vi.fn(async (_token: string) => {}),
     deleteMe: vi.fn(async (_token: string) => {}),
   };
 
   return {
     client,
+    authenticate: vi.fn(async () => session),
     storage,
     model: createSessionModel(client, storage),
   };
@@ -111,7 +127,7 @@ describe('session lifecycle', () => {
   });
 
   it('cancels pending restore when signing in and does not apply the old account', async () => {
-    const { client, model, storage } = fixture('old-token');
+    const { authenticate, client, model, storage } = fixture('old-token');
     client.getMe.mockImplementationOnce(
       (_token, signal) =>
         new Promise((_, reject) => {
@@ -125,7 +141,7 @@ describe('session lifecycle', () => {
 
     const restoring = model.retry();
     await vi.waitFor(() => expect(client.getMe).toHaveBeenCalledTimes(1));
-    await Promise.all([restoring, model.signIn(credentials)]);
+    await Promise.all([restoring, model.signInWithPasskey(authenticate)]);
 
     expect(storage.writeToken).toHaveBeenCalledExactlyOnceWith('fresh-token');
     expect(model.getSnapshot()).toMatchObject({
@@ -151,18 +167,12 @@ describe('session lifecycle', () => {
   });
 
   it('persists a registered session and refuses overlapping account actions', async () => {
-    const { client, model, storage } = fixture();
-    const registration = {
-      ...credentials,
-      display_name: 'ライダー',
-      registration_code: 'code',
-    };
-
+    const { authenticate, client, model, storage } = fixture();
     const deferred = Promise.withResolvers<typeof session>();
     client.register.mockReturnValueOnce(deferred.promise);
     const pending = model.register(registration);
 
-    await expect(model.signIn(credentials)).rejects.toThrow(
+    await expect(model.signInWithPasskey(authenticate)).rejects.toThrow(
       'A session action is in progress.',
     );
     await model.retry();
@@ -170,23 +180,127 @@ describe('session lifecycle', () => {
     await pending;
 
     expect(client.register).toHaveBeenCalledExactlyOnceWith(registration);
-    expect(client.login).not.toHaveBeenCalled();
+    expect(authenticate).not.toHaveBeenCalled();
     expect(storage.readToken).not.toHaveBeenCalled();
     expect(storage.writeToken).toHaveBeenCalledExactlyOnceWith('fresh-token');
     expect(model.getSnapshot()).toMatchObject({ token: 'fresh-token', user });
   });
 
   it('revokes a newly issued token when a secure storage write fails', async () => {
-    const { client, model, storage } = fixture();
+    const { authenticate, client, model, storage } = fixture();
     storage.writeToken.mockRejectedValueOnce(new Error('Storage unavailable'));
     client.logout.mockRejectedValueOnce(new ApiError('network'));
 
-    await expect(model.signIn(credentials)).rejects.toThrow(
+    await expect(model.signInWithPasskey(authenticate)).rejects.toThrow(
       'Storage unavailable',
     );
 
     expect(client.logout).toHaveBeenCalledExactlyOnceWith('fresh-token');
     expect(model.getSnapshot()).toMatchObject({ token: null, user: null });
+  });
+
+  it('requests an email link and requires a current session to request account binding', async () => {
+    const { client, model } = fixture('stored-token');
+    const email = 'rider@example.test';
+
+    await model.requestEmail(email);
+    expect(client.requestEmail).toHaveBeenCalledExactlyOnceWith(email);
+    await expect(model.requestEmailLink(email)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(client.requestEmailLink).not.toHaveBeenCalled();
+
+    await model.retry();
+    await model.requestEmailLink(email);
+    expect(client.requestEmailLink).toHaveBeenCalledExactlyOnceWith(
+      email,
+      'stored-token',
+    );
+  });
+
+  it('authenticates via a verified email and stores the new account session', async () => {
+    const { client, model, storage } = fixture();
+
+    await expect(model.verifyEmail('guest-link')).resolves.toBeNull();
+
+    expect(client.verifyEmail).toHaveBeenCalledExactlyOnceWith(
+      'guest-link',
+      null,
+    );
+    expect(storage.writeToken).toHaveBeenCalledExactlyOnceWith('fresh-token');
+    expect(model.getSnapshot()).toMatchObject({ token: 'fresh-token', user });
+  });
+
+  it('waits for an active restore to verify an account binding link using the restored bearer', async () => {
+    const { client, model } = fixture('legacy-token');
+    const deferred = Promise.withResolvers<typeof user>();
+    client.getMe.mockReturnValueOnce(deferred.promise);
+    const restore = model.retry();
+    const verify = model.verifyEmail('legacy-link');
+
+    await vi.waitFor(() => expect(client.getMe).toHaveBeenCalled());
+    expect(client.verifyEmail).not.toHaveBeenCalled();
+    deferred.resolve({ ...user, has_email: false });
+
+    await restore;
+    await expect(verify).resolves.toBeNull();
+    expect(client.verifyEmail).toHaveBeenCalledExactlyOnceWith(
+      'legacy-link',
+      'legacy-token',
+    );
+    expect(model.getSnapshot()).toMatchObject({ token: 'fresh-token', user });
+  });
+
+  it('restores the legacy bearer before a cold-start binding link is verified', async () => {
+    const { client, model } = fixture('legacy-token');
+
+    await expect(model.verifyEmail('cold-start-link')).resolves.toBeNull();
+
+    expect(client.verifyEmail).toHaveBeenCalledExactlyOnceWith(
+      'cold-start-link',
+      'legacy-token',
+    );
+  });
+
+  it('returns the registration ticket without persisting it or replacing a restored session', async () => {
+    const { client, model, storage } = fixture('stored-token');
+    const ticket = { registration_ticket: 'register-rider' };
+    client.verifyEmail.mockResolvedValueOnce(ticket);
+
+    const restore = model.retry();
+    await expect(model.verifyEmail('registration-link')).resolves.toBe(ticket);
+    await restore;
+
+    expect(storage.writeToken).not.toHaveBeenCalled();
+    expect(model.getSnapshot()).toMatchObject({ token: 'stored-token', user });
+  });
+
+  it('preserves a valid session when the email binding link belongs to another user', async () => {
+    const { client, model, storage } = fixture('stored-token');
+    client.verifyEmail.mockRejectedValueOnce(new ApiError('http', 403));
+
+    const restore = model.retry();
+    await expect(model.verifyEmail('wrong-account-link')).rejects.toMatchObject(
+      { status: 403 },
+    );
+    await restore;
+
+    expect(storage.writeToken).not.toHaveBeenCalled();
+    expect(storage.removeToken).not.toHaveBeenCalled();
+    expect(model.getSnapshot()).toMatchObject({ token: 'stored-token', user });
+  });
+
+  it('clears an expired bearer when verifying an email binding link returns 401', async () => {
+    const { client, model, storage } = fixture('expired-token');
+    client.verifyEmail.mockRejectedValueOnce(new ApiError('http', 401));
+
+    await model.retry();
+    await expect(model.verifyEmail('legacy-link')).rejects.toMatchObject({
+      status: 401,
+    });
+
+    expect(storage.removeToken).toHaveBeenCalledTimes(1);
+    expect(model.getSnapshot().token).toBeNull();
   });
 
   it('ends the device session even when remote logout cannot be reached', async () => {
@@ -235,8 +349,8 @@ describe('session lifecycle', () => {
   });
 
   it('ignores expiration events for an old token and reports a storage failure on expiration', async () => {
-    const { model, storage } = fixture();
-    await model.signIn(credentials);
+    const { authenticate, model, storage } = fixture();
+    await model.signInWithPasskey(authenticate);
 
     await model.invalidate('old-token');
     expect(storage.removeToken).not.toHaveBeenCalled();

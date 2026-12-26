@@ -9,6 +9,10 @@ export default function MapRoute() {
   return (
     <MapScreen
       spotId={Number.isSafeInteger(id) && id > 0 ? id : undefined}
+      onBack={() => {
+        if (router.canGoBack()) router.back();
+        else router.replace('/');
+      }}
       onOpenSpot={(spot) =>
         router.push({ pathname: '/spots/[id]', params: { id: String(spot) } })
       }

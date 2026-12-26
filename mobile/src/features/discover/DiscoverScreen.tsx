@@ -1,12 +1,6 @@
-import { Map, X } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
-import {
-  Keyboard,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { Map } from 'lucide-react-native';
+import { useRef, useState } from 'react';
+import { Keyboard, RefreshControl, ScrollView, View } from 'react-native';
 
 import { api, messageForError, type Spot, type SpotCategory } from '@/api';
 import { useSession } from '@/session';
@@ -17,12 +11,12 @@ import {
   Screen,
   ScreenHeader,
   State,
-  TextField,
   ThemedText,
   useTheme,
 } from '@/ui';
 
 import { SpotCard } from './SpotCard';
+import { SpotSearch } from './SpotSearch';
 import { useSpotSearch } from './useSpotSearch';
 
 type DiscoverScreenProps = {
@@ -46,7 +40,7 @@ export function DiscoverScreen({
 }: DiscoverScreenProps) {
   const { colors, spacing } = useTheme();
   const { token } = useSession();
-  const [searchText, setSearchText] = useState('');
+  const [searching, setSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [category, setCategory] = useState<SpotCategory>();
   const [saveUpdates, setSaveUpdates] = useState<
@@ -56,15 +50,12 @@ export function DiscoverScreen({
   const results = useSpotSearch(searchQuery, category, token);
   const hasFilters = Boolean(searchQuery || category);
 
-  useEffect(() => {
-    const timer = setTimeout(() => setSearchQuery(searchText.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [searchText]);
-
-  function clearSearch() {
-    Keyboard.dismiss();
-    setSearchText('');
-    setSearchQuery('');
+  function search(query: string) {
+    if (query && query === searchQuery) {
+      results.refresh();
+    } else {
+      setSearchQuery(query);
+    }
   }
 
   async function changeFavorite(spot: Spot) {
@@ -104,8 +95,9 @@ export function DiscoverScreen({
       refreshControl={
         <RefreshControl
           colors={[colors.primary]}
-          onRefresh={results.refresh}
-          refreshing={results.pending === 'refresh'}
+          enabled={!searching}
+          onRefresh={searching ? undefined : results.refresh}
+          refreshing={!searching && results.pending === 'refresh'}
           tintColor={colors.primary}
         />
       }
@@ -124,108 +116,92 @@ export function DiscoverScreen({
           />
         }
       />
-      <View style={[styles.searchRow, { gap: spacing.sm }]}>
-        <View style={styles.searchField}>
-          <TextField
-            accessibilityLabel="地名やスポット名で探す"
-            autoCorrect={false}
-            maxLength={120}
-            onChangeText={setSearchText}
-            onSubmitEditing={() => {
-              setSearchQuery(searchText.trim());
-              Keyboard.dismiss();
-            }}
-            placeholder="地名やスポット名で探す"
-            returnKeyType="search"
-            value={searchText}
+      <SpotSearch
+        active={searching}
+        onActiveChange={setSearching}
+        onSearch={search}
+        query={searchQuery}
+      />
+      <View
+        accessibilityElementsHidden={searching}
+        importantForAccessibility={searching ? 'no-hide-descendants' : 'auto'}
+        style={{ display: searching ? 'none' : 'flex', gap: spacing.lg }}
+      >
+        <ScrollView
+          horizontal
+          accessibilityLabel="寄り道先を種類で絞り込む"
+          contentContainerStyle={{ gap: spacing.sm }}
+          keyboardShouldPersistTaps="handled"
+          showsHorizontalScrollIndicator={false}
+        >
+          {filters.map((filter) => (
+            <Chip
+              key={filter.label}
+              label={filter.label}
+              selected={category === filter.category}
+              onPress={() => {
+                setCategory(filter.category);
+                Keyboard.dismiss();
+              }}
+            />
+          ))}
+        </ScrollView>
+        {results.pending === 'initial' ? (
+          <State title="寄り道先を読み込んでいます" loading />
+        ) : null}
+        {results.error && results.spots.length === 0 ? (
+          <State
+            title="寄り道先を読み込めませんでした"
+            message={results.error}
+            actionLabel="もう一度読み込む"
+            onAction={results.refresh}
           />
-        </View>
-        {searchText ? (
-          <IconButton
-            label="検索欄を空にする"
-            icon={<X color={colors.mutedText} size={20} />}
-            onPress={clearSearch}
+        ) : null}
+        {!results.pending && !results.error && results.spots.length === 0 ? (
+          <State
+            title="寄り道先が見つかりませんでした"
+            message={
+              hasFilters
+                ? '地名や絞り込みの条件を変えてお試しください。'
+                : undefined
+            }
+            actionLabel={hasFilters ? 'すべて見る' : undefined}
+            onAction={() => {
+              setCategory(undefined);
+              setSearchQuery('');
+            }}
+          />
+        ) : null}
+        {results.spots.map((spot, index) => (
+          <SpotCard
+            key={spot.id}
+            spot={spot}
+            featured={index === 0}
+            loadPhoto={index < 3}
+            onOpen={() => {
+              Keyboard.dismiss();
+              onOpenSpot(spot.id);
+            }}
+            onToggleSaved={() => void changeFavorite(spot)}
+            saveBusy={saveUpdates[spot.id]?.pending}
+            saveError={saveUpdates[spot.id]?.error}
+          />
+        ))}
+        {results.error && results.spots.length > 0 ? (
+          <ThemedText accessibilityRole="alert" tone="danger" variant="small">
+            {results.error}
+          </ThemedText>
+        ) : null}
+        {results.nextOffset !== null ? (
+          <Button
+            label="さらに見る"
+            variant="secondary"
+            loading={results.pending === 'more'}
+            disabled={results.pending !== null}
+            onPress={results.loadMore}
           />
         ) : null}
       </View>
-      <ScrollView
-        horizontal
-        accessibilityLabel="寄り道先を種類で絞り込む"
-        contentContainerStyle={{ gap: spacing.sm }}
-        keyboardShouldPersistTaps="handled"
-        showsHorizontalScrollIndicator={false}
-      >
-        {filters.map((filter) => (
-          <Chip
-            key={filter.label}
-            label={filter.label}
-            selected={category === filter.category}
-            onPress={() => {
-              setCategory(filter.category);
-              Keyboard.dismiss();
-            }}
-          />
-        ))}
-      </ScrollView>
-      {results.pending === 'initial' ? (
-        <State title="寄り道先を読み込んでいます" loading />
-      ) : null}
-      {results.error && results.spots.length === 0 ? (
-        <State
-          title="寄り道先を読み込めませんでした"
-          message={results.error}
-          actionLabel="もう一度読み込む"
-          onAction={results.refresh}
-        />
-      ) : null}
-      {!results.pending && !results.error && results.spots.length === 0 ? (
-        <State
-          title="寄り道先が見つかりませんでした"
-          message={
-            hasFilters
-              ? '地名や絞り込みの条件を変えてお試しください。'
-              : undefined
-          }
-          actionLabel={hasFilters ? 'すべて見る' : undefined}
-          onAction={() => {
-            setCategory(undefined);
-            clearSearch();
-          }}
-        />
-      ) : null}
-      {results.spots.map((spot, index) => (
-        <SpotCard
-          key={spot.id}
-          spot={spot}
-          featured={index === 0}
-          onOpen={() => {
-            Keyboard.dismiss();
-            onOpenSpot(spot.id);
-          }}
-          onToggleSaved={() => void changeFavorite(spot)}
-          saveBusy={saveUpdates[spot.id]?.pending}
-          saveError={saveUpdates[spot.id]?.error}
-        />
-      ))}
-      {results.error && results.spots.length > 0 ? (
-        <ThemedText accessibilityRole="alert" tone="danger" variant="small">
-          {results.error}
-        </ThemedText>
-      ) : null}
-      {results.nextOffset !== null ? (
-        <Button
-          label="さらに見る"
-          variant="secondary"
-          loading={results.pending === 'more'}
-          disabled={results.pending !== null}
-          onPress={results.loadMore}
-        />
-      ) : null}
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  searchRow: { flexDirection: 'row', alignItems: 'center' },
-  searchField: { flex: 1 },
-});

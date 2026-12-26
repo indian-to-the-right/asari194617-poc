@@ -13,8 +13,13 @@ import {
 } from './index';
 
 const testOrigin = 'https://example.test';
-const user = { id: 1, username: 'rider', display_name: 'ライダー' };
-const credentials = { username: user.username, password: 'example-password' };
+const user = {
+  id: 1,
+  username: 'rider',
+  display_name: 'ライダー',
+  has_email: true,
+};
+const email = 'rider@example.test';
 
 function mockFetch(response: Response = Response.json({})) {
   return vi.fn<Fetcher>().mockResolvedValue(response);
@@ -62,66 +67,214 @@ describe('the mobile API', () => {
     expect(spotCategoryNames.viewpoint).toBe('景色');
   });
 
-  it('registers and signs in with JSON, and adds the session token to account requests', async () => {
+  it('requests and verifies email links and keeps registration tickets distinct from sessions', async () => {
     const auth = { token: 'session', user };
-    const fetcher = mockFetch(Response.json(auth));
-    const client = createApi({ baseUrl: testOrigin, fetcher });
+    const ticket = { registration_ticket: 'new-rider-ticket' };
     const registration = {
-      ...credentials,
+      ...ticket,
+      username: user.username,
       display_name: user.display_name,
       registration_code: 'code',
     };
+    const fetcher = mockFetch();
+    fetcher
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(Response.json(ticket))
+      .mockResolvedValueOnce(Response.json(auth))
+      .mockResolvedValueOnce(Response.json(auth, { status: 201 }));
+    const client = createApi({ baseUrl: testOrigin, fetcher });
 
+    await expect(client.requestEmail(email)).resolves.toBeUndefined();
+    await expect(
+      client.requestEmailLink(email, auth.token),
+    ).resolves.toBeUndefined();
+    await expect(client.verifyEmail('new-link')).resolves.toEqual(ticket);
+    await expect(
+      client.verifyEmail('existing-link', auth.token),
+    ).resolves.toEqual(auth);
     await expect(client.register(registration)).resolves.toEqual(auth);
-    fetcher.mockResolvedValueOnce(Response.json(auth));
-    await expect(client.login(credentials)).resolves.toEqual(auth);
-    fetcher.mockResolvedValueOnce(Response.json(user));
-    await expect(client.getMe(auth.token)).resolves.toEqual(user);
-    fetcher.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await expect(client.logout(auth.token)).resolves.toBeUndefined();
-    fetcher.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await expect(client.deleteMe(auth.token)).resolves.toBeUndefined();
 
-    expect(fetcher).toHaveBeenNthCalledWith(
-      1,
-      `${testOrigin}/v1/auth/register`,
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify(registration),
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
+    expect(
+      fetcher.mock.calls.map(([url, init]) => [
+        url.replace(testOrigin, ''),
+        init?.method,
+        init?.body,
+        (init?.headers as Record<string, string>).Authorization,
+      ]),
+    ).toEqual([
+      ['/v1/auth/email/request', 'POST', JSON.stringify({ email }), undefined],
+      [
+        '/v1/auth/email/link',
+        'POST',
+        JSON.stringify({ email }),
+        'Bearer session',
+      ],
+      [
+        '/v1/auth/email/verify',
+        'POST',
+        JSON.stringify({ token: 'new-link' }),
+        undefined,
+      ],
+      [
+        '/v1/auth/email/verify',
+        'POST',
+        JSON.stringify({ token: 'existing-link' }),
+        'Bearer session',
+      ],
+      ['/v1/auth/register', 'POST', JSON.stringify(registration), undefined],
+    ]);
+    expect(fetcher.mock.calls[0]?.[1]?.headers).toMatchObject({
+      'Content-Type': 'application/json',
+    });
+  });
+
+  it('reads, revokes, and deletes a verified account using its session token', async () => {
+    const fetcher = mockFetch();
+    fetcher
+      .mockResolvedValueOnce(Response.json(user))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const client = createApi({ baseUrl: testOrigin, fetcher });
+
+    await expect(client.getMe('session')).resolves.toEqual(user);
+    await expect(client.logout('session')).resolves.toBeUndefined();
+    await expect(client.deleteMe('session')).resolves.toBeUndefined();
+
+    expect(
+      fetcher.mock.calls.map(([url, init]) => [
+        url.replace(testOrigin, ''),
+        init?.method,
+        (init?.headers as Record<string, string>).Authorization,
+      ]),
+    ).toEqual([
+      ['/v1/me', 'GET', 'Bearer session'],
+      ['/v1/auth/logout', 'POST', 'Bearer session'],
+      ['/v1/me', 'DELETE', 'Bearer session'],
+    ]);
+  });
+
+  it('requests passkey challenges, verifies credentials, and manages account passkeys', async () => {
+    const auth = { token: 'session', user };
+    const registrationOptions = {
+      challenge_id: 'register-challenge',
+      options: {
+        challenge: 'challenge',
+        rp: { name: 'Yorimichi', id: 'api.example.test' },
+        user: {
+          id: 'user-id',
+          name: user.username,
+          displayName: user.display_name,
         },
-      }),
+        pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
+      },
+    };
+    const loginOptions = {
+      challenge_id: 'login-challenge',
+      options: { challenge: 'challenge', rpId: 'api.example.test' },
+    };
+    const registration = {
+      challenge_id: 'register-challenge',
+      credential: { id: 'credential-id' },
+      name: 'iPhone',
+    };
+    const assertion = {
+      challenge_id: 'login-challenge',
+      credential: { id: 'credential-id' },
+    };
+    const passkeys = [
+      { id: 17, name: 'iPhone', created_at: '2026-12-27T01:00:00Z' },
+    ];
+    const fetcher = mockFetch();
+    fetcher
+      .mockResolvedValueOnce(Response.json(registrationOptions))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json(loginOptions))
+      .mockResolvedValueOnce(Response.json(auth))
+      .mockResolvedValueOnce(Response.json(passkeys))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const client = createApi({ baseUrl: testOrigin, fetcher });
+
+    await expect(
+      client.getPasskeyRegistrationOptions(auth.token),
+    ).resolves.toEqual(registrationOptions);
+    await expect(
+      client.verifyPasskeyRegistration(registration, auth.token),
+    ).resolves.toBeUndefined();
+    await expect(client.getPasskeyLoginOptions()).resolves.toEqual(
+      loginOptions,
     );
-    expect(fetcher).toHaveBeenNthCalledWith(
-      2,
-      `${testOrigin}/v1/auth/login`,
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify(credentials),
-      }),
-    );
-    expect(fetcher).toHaveBeenNthCalledWith(
-      3,
-      `${testOrigin}/v1/me`,
-      expect.objectContaining({
-        headers: {
-          Accept: 'application/json',
-          Authorization: 'Bearer session',
-        },
-      }),
-    );
-    expect(fetcher).toHaveBeenNthCalledWith(
-      4,
-      `${testOrigin}/v1/auth/logout`,
-      expect.objectContaining({ method: 'POST' }),
-    );
-    expect(fetcher).toHaveBeenNthCalledWith(
-      5,
-      `${testOrigin}/v1/me`,
-      expect.objectContaining({ method: 'DELETE' }),
-    );
+    await expect(client.verifyPasskeyLogin(assertion)).resolves.toEqual(auth);
+    await expect(client.listPasskeys(auth.token)).resolves.toEqual(passkeys);
+    await expect(client.deletePasskey(17, auth.token)).resolves.toBeUndefined();
+
+    expect(
+      fetcher.mock.calls.map(([url, init]) => [
+        url.replace(testOrigin, ''),
+        init?.method,
+        init?.body,
+        (init?.headers as Record<string, string>).Authorization,
+      ]),
+    ).toEqual([
+      [
+        '/v1/auth/passkeys/register/options',
+        'POST',
+        undefined,
+        'Bearer session',
+      ],
+      [
+        '/v1/auth/passkeys/register/verify',
+        'POST',
+        JSON.stringify(registration),
+        'Bearer session',
+      ],
+      ['/v1/auth/passkeys/login/options', 'POST', undefined, undefined],
+      [
+        '/v1/auth/passkeys/login/verify',
+        'POST',
+        JSON.stringify(assertion),
+        undefined,
+      ],
+      ['/v1/auth/passkeys', 'GET', undefined, 'Bearer session'],
+      ['/v1/auth/passkeys/17', 'DELETE', undefined, 'Bearer session'],
+    ]);
+  });
+
+  it('loads anonymous spot photos and search suggestions, and records submitted queries', async () => {
+    const photo = {
+      url: 'https://example.test/photo',
+      attributions: [{ display_name: 'A rider', uri: null, photo_uri: null }],
+      google_maps_uri: 'https://maps.google.com/?cid=42',
+    };
+    const suggestions = { popular: ['古町'] };
+    const fetcher = mockFetch();
+    fetcher
+      .mockResolvedValueOnce(Response.json(photo))
+      .mockResolvedValueOnce(Response.json(suggestions))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const client = createApi({ baseUrl: testOrigin, fetcher });
+
+    await expect(client.getSpotPhoto(5, 400)).resolves.toEqual(photo);
+    await expect(client.getSearchSuggestions()).resolves.toEqual(suggestions);
+    await expect(client.recordSearch('古町')).resolves.toBeUndefined();
+
+    expect(
+      fetcher.mock.calls.map(([url, init]) => [
+        url.replace(testOrigin, ''),
+        init?.method,
+        init?.body,
+        (init?.headers as Record<string, string>).Authorization,
+      ]),
+    ).toEqual([
+      ['/v1/spot-photos/5?max_width=400', 'GET', undefined, undefined],
+      ['/v1/spots/search-suggestions', 'GET', undefined, undefined],
+      [
+        '/v1/spots/search-events',
+        'POST',
+        JSON.stringify({ query: '古町' }),
+        undefined,
+      ],
+    ]);
   });
 
   it('builds the spot and map requests, and changes favorite state with PUT and DELETE', async () => {
@@ -157,7 +310,18 @@ describe('the mobile API', () => {
     const token = 'session';
     const newPost = { body: '寄り道しました。', spot_id: 5 };
 
-    await client.listPosts({ spot_id: 5, limit: 10 }, token);
+    await client.listPosts(
+      {
+        spot_id: 5,
+        limit: 10,
+        located: true,
+        before_id: 20,
+        before_created_at: '2026-12-27T12:00:00.123456+09:00',
+        after_id: 15,
+        after_created_at: '2026-12-27T01:00:00Z',
+      },
+      token,
+    );
     fetcher.mockResolvedValueOnce(
       Response.json({ id: 8, ...newPost }, { status: 201 }),
     );
@@ -175,7 +339,11 @@ describe('the mobile API', () => {
     expect(
       fetcher.mock.calls.map(([url, init]) => [url, init?.method, init?.body]),
     ).toEqual([
-      [`${testOrigin}/v1/posts?spot_id=5&limit=10`, 'GET', undefined],
+      [
+        `${testOrigin}/v1/posts?spot_id=5&limit=10&located=true&before_id=20&before_created_at=2026-12-27T12%3A00%3A00.123456%2B09%3A00&after_id=15&after_created_at=2026-12-27T01%3A00%3A00Z`,
+        'GET',
+        undefined,
+      ],
       [`${testOrigin}/v1/posts`, 'POST', JSON.stringify(newPost)],
       [`${testOrigin}/v1/posts/8/like`, 'PUT', undefined],
       [`${testOrigin}/v1/posts/8/like`, 'DELETE', undefined],
@@ -193,7 +361,7 @@ describe('the mobile API', () => {
     const listener = vi.fn();
     const unsubscribe = subscribeUnauthorized(listener);
 
-    await expect(api.login(credentials)).rejects.toMatchObject({
+    await expect(api.verifyEmail('guest-link')).rejects.toMatchObject({
       kind: 'http',
       status: 401,
     });

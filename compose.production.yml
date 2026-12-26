@@ -1,9 +1,22 @@
 services:
+  mailpit: !reset null
   migrate:
     build: !reset null
   seed:
     build: !reset null
   api:
     build: !reset null
+    environment:
+      MAIL_TRANSPORT: resend
+      MAIL_FROM: ${MAIL_FROM:?Set the verified Resend sender in runtime.env}
+      SMTP_HOST: !reset null
+      SMTP_PORT: !reset null
+      RESEND_API_KEY: ${RESEND_API_KEY:?Set a sending-only Resend API key in runtime.env}
+      EMAIL_LINK_BASE_URL: ${EMAIL_LINK_BASE_URL:?Set the HTTPS origin that serves the verification route}
+      EMAIL_WEB_APP_ORIGIN: ${EMAIL_WEB_APP_ORIGIN:-}
+      APPLE_TEAM_ID: ${APPLE_TEAM_ID:?Set the Apple Developer team ID for Universal Links and passkeys}
+      PASSKEY_RP_ID: api.geek-poc.asari194617.com
+      PASSKEY_ALLOWED_ORIGINS: https://api.geek-poc.asari194617.com
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?Set the exact Docker bridge gateway for nginx}
     ports: !override
       - "127.0.0.1:18097:8000"
