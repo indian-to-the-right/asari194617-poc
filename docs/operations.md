@@ -64,6 +64,34 @@ curl -fsS https://api.geek-poc.asari194617.com/healthz
 
 デプロイは移行前に DB をダンプし、root だけが読める `/var/lib/geek-poc/pre-deploy.sql.gz` に保存します。初回以降は、新しい API がヘルスチェックに失敗すると直前の API イメージを再起動します。同じ稼働中リビジョンからの再試行では、最初のバックアップを保持します。DB を巻き戻す必要がある場合は、ログを確認してから別インスタンスへの復元を検証してください。スキーマ変更は直前の API からも使えるように設計してください。
 
+## 定期バックアップと復元確認
+
+運用担当者は採用前に、基盤側で既に行っているスナップショットや外部バックアップの有無、保存先、復元権限と通知先を確認し、復元手順を運用記録に残します。初期の目標は障害前1時間以内のデータに戻せること、復旧に要する時間は2時間以内です。初回と定期の復元試験でこの目標を見直します。
+
+1. 本番ホストとは別の障害領域に、通信時と保存時に暗号化する専用のファイルシステムを用意します。承認済みの接続設定で `/mnt/geek-poc-backup` に永続マウントし、その中にバックアップの実行ユーザー（root）だけが読書きできる `yorimichi-db` ディレクトリをモード `0700` で作成します。バックアップがホストから削除される事故に備え、保存先側で履歴またはスナップショットを保持します。
+2. 承認済みのリビジョンで `sudo -n bash deploy/install.sh` を実行します。下記の手動実行が成功した後、2つのタイマーを有効化します。バックアップは毎時取得し、検証済みの最新168世代（毎時成功時は約7日分）を保持します。任意で root 専用の `/etc/geek-poc/backup.env` に `BACKUP_KEEP_GENERATIONS=168` と `BACKUP_MAX_AGE_SECONDS=5400` を設定できます。
+
+   ```sh
+   sudo -n systemctl start geek-poc-backup.service
+   sudo -n systemctl start geek-poc-backup-check.service
+   sudo -n systemctl enable --now geek-poc-backup.timer geek-poc-backup-check.timer
+   ```
+
+3. 運用監視で `geek-poc-backup.service` と `geek-poc-backup-check.service` の失敗を検知します。後者は15分ごとに保存先を確認し、最新の復元時点が90分より古い場合やバックアップが存在しない場合は失敗します。ホスト障害を検知するため、保存先側からも同じ条件を確認する監視を登録します。通知先と応答担当者を運用記録に残し、検証環境で保存先を外した際に失敗と通知を確認します。途中で失敗したダンプは世代として公開されません。
+
+   ```sh
+   sudo -n systemctl list-timers 'geek-poc-backup*'
+   sudo -n journalctl -u geek-poc-backup.service -u geek-poc-backup-check.service -n 50 --no-pager
+   ```
+
+有効化時と以後毎月、運用担当者が専用のテストアカウントでデプロイ後の確認用投稿を作ります。投稿本文には、その日のUTC日付を使った `backup-drill-YYYYMMDD` だけを記載します。次の定期取得後に、バックアップの復号・参照権限を持つ隔離ホストへ対象世代を取り出し、以下の操作を行います。
+
+```sh
+bash deploy/restore-check.sh /path/to/geek-poc-db-20270115T090000Z.sql.gz backup_test backup-drill-20270115
+```
+
+スクリプトはネットワーク未接続の使い捨てMariaDBを起動し、ダンプを取り込んでスキーマとテストアカウントの投稿を照合します。試験の対象世代、結果、取り出しから確認完了までの時間を記録し、隔離ホストに取り出したダンプを運用手順に従って消去します。稼働中のDBへの上書きはこの手順に含まれません。
+
 ## 通報された投稿を確認する
 
 ホスト上で、アプリに割り当てた MariaDB ユーザーとして対話セッションを開きます。接続情報はコンテナ内で読み込みます。
