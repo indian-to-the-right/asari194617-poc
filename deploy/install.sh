@@ -16,6 +16,7 @@ install -d -o root -g root -m 0755 /usr/local/lib/geek-poc
 install -o root -g root -m 0644 "$root/compose.yml" "$root/compose.production.yml" "$configuration/"
 install -o root -g root -m 0755 "$root/deploy/deploy-main.sh" /usr/local/lib/geek-poc/
 install -o root -g root -m 0644 "$root/deploy/systemd/"*.service "$root/deploy/systemd/"*.timer /etc/systemd/system/
+install -o root -g root -m 0755 "$root/deploy/cleanup-sessions.sh" /usr/local/lib/geek-poc/
 
 runtime="$configuration/runtime.env"
 if [[ ! -e "$runtime" ]]; then
