@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 
 import pytest
 from sqlalchemy import select, update
@@ -284,19 +285,31 @@ def test_concurrent_email_requests_share_one_quota(concurrent_client, outbox, mo
     assert len(outbox) == 1
 
 
-def test_concurrent_bindings_can_set_only_one_email(concurrent_client, outbox):
+def test_concurrent_bindings_can_set_only_one_email(concurrent_client, outbox, monkeypatch):
     session_factory = concurrent_client.app.state.session_factory
-    _user_id, old_session = add_legacy_rider(session_factory)
+    user_id, old_session = add_legacy_rider(session_factory)
     for email in (EMAIL, "other@example.org"):
         response = concurrent_client.post(
             "/v1/auth/email/link", json={"email": email}, headers=old_session
         )
         assert response.status_code == 202
+
+    before_binding = Barrier(2, timeout=5)
+    bind_email = auth.bind_legacy_email
+
+    def bind_together(db, user, link, settings):
+        before_binding.wait()
+        return bind_email(db, user, link, settings)
+
+    monkeypatch.setattr(auth, "bind_legacy_email", bind_together)
     with ThreadPoolExecutor(max_workers=2) as pool:
         requests = [
             pool.submit(verify, concurrent_client, token, old_session) for _email, token in outbox
         ]
-        assert sorted(request.result().status_code for request in requests) == [200, 409]
+        statuses = [request.result(timeout=10).status_code for request in requests]
+    assert sorted(statuses) == [200, 409]
+    with session_factory() as db:
+        assert db.get(User, user_id).email == outbox[statuses.index(200)][0]
 
 
 def test_logout_and_account_deletion_revoke_the_correct_sessions(client, outbox, session_factory):
