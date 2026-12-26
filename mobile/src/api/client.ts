@@ -2,6 +2,7 @@ import { ApiError } from './errors';
 import type {
   AccountPublic,
   AuthSession,
+  DirectionEvent,
   EmailVerification,
   NewPost,
   Passkey,
@@ -31,6 +32,7 @@ interface RequestOptions {
   query?: SpotFilters | PostFilters | Record<string, QueryValue>;
   body?: object;
   empty?: boolean;
+  anonymous?: boolean;
   idempotencyKey?: string;
   token?: string | null;
   signal?: AbortSignal;
@@ -113,6 +115,10 @@ export function createApi({
           headers,
           signal: controller.signal,
           cache: 'no-store',
+          ...(options.anonymous && {
+            credentials: 'omit' as const,
+            referrerPolicy: 'no-referrer' as const,
+          }),
           body: body === undefined ? undefined : JSON.stringify(body),
         },
       );
@@ -222,6 +228,13 @@ export function createApi({
       return request<void>(`/auth/passkeys/${id}`, { method: 'DELETE', token });
     },
 
+    recordDirection(event: DirectionEvent) {
+      return request<void>('/metrics/directions', {
+        method: 'POST',
+        body: { event },
+        anonymous: true,
+      });
+    },
     getSearchSuggestions(signal?: AbortSignal) {
       return request<{ popular: string[] }>('/spots/search-suggestions', {
         signal,

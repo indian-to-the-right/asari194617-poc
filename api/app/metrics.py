@@ -4,7 +4,8 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Request, Response
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Engine, delete, select
 from sqlalchemy.dialects.mysql import insert as insert_mysql
 from sqlalchemy.dialects.sqlite import insert as insert_sqlite
@@ -13,15 +14,41 @@ from sqlalchemy.orm import Session
 
 from .models import DailyMetric
 
-Metric = Literal["favorite_added", "favorite_removed", "like_added", "like_removed"]
+router = APIRouter(tags=["metrics"])
+DirectionEvent = Literal[
+    "detail_view",
+    "directions_first",
+    "directions_repeat",
+    "directions_success",
+    "directions_failure",
+]
+ReactionEvent = Literal["favorite_added", "favorite_removed", "like_added", "like_removed"]
+Metric = ReactionEvent | DirectionEvent
 JST = timezone(timedelta(hours=9))
 RETENTION_DAYS = 90
 logger = logging.getLogger(__name__)
 
 
-def count_after_commit(tasks: BackgroundTasks, db: Session, metric: Metric) -> None:
+class DirectionReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event: DirectionEvent
+
+
+@router.post("/metrics/directions", status_code=204)
+def report_direction(report: DirectionReport, request: Request, tasks: BackgroundTasks) -> Response:
+    # No per-user state. The client cannot set a count, choose a day or report a reaction.
+    _queue_count(tasks, request.app.state.engine, report.event)
+    return Response(status_code=204)
+
+
+def count_after_commit(tasks: BackgroundTasks, db: Session, metric: ReactionEvent) -> None:
     # Do not pass the request session, user or affected object to the background task.
-    tasks.add_task(_increment, db.get_bind().engine, datetime.now(JST).date(), metric)
+    _queue_count(tasks, db.get_bind().engine, metric)
+
+
+def _queue_count(tasks: BackgroundTasks, engine: Engine, metric: Metric) -> None:
+    tasks.add_task(_increment, engine, datetime.now(JST).date(), metric)
 
 
 def _increment(engine: Engine, day: date, metric: Metric) -> None:

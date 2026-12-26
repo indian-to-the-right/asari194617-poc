@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import association, auth, maps, passkeys, place_photos, social, spots
+from app import association, auth, maps, metrics, passkeys, place_photos, social, spots
 from app.config import Settings
 from app.db import Database, build_engine, build_session_factory
 
@@ -75,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         spots.router,
         social.router,
         maps.router,
+        metrics.router,
         place_photos.router,
     ):
         application.include_router(router, prefix="/v1")

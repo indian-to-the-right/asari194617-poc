@@ -4,6 +4,7 @@ export { spotCategoryNames } from './types';
 export type {
   AccountPublic,
   AuthSession,
+  DirectionEvent,
   EmailVerification,
   NewPost,
   Passkey,

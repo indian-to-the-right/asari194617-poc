@@ -26,6 +26,7 @@ import {
 } from '@/ui';
 
 import { SpotPosts } from '../feed';
+import { createDirections } from './directions';
 
 type DetailProps = {
   id: number;
@@ -134,14 +135,23 @@ function SpotDetailContent({
       });
   }
 
+  const [directions] = useState(() => createDirections(api.recordDirection));
+  useEffect(() => {
+    directions.view();
+  }, [directions]);
+
   function openDirections() {
     const destination = encodeURIComponent(
       `${spot.latitude},${spot.longitude}`,
     );
     setDirectionsError(false);
-    void Linking.openURL(
-      `https://www.google.com/maps/dir/?api=1&destination=${destination}`,
-    ).catch(() => setDirectionsError(true));
+    void directions
+      .open(() =>
+        Linking.openURL(
+          `https://www.google.com/maps/dir/?api=1&destination=${destination}`,
+        ),
+      )
+      .catch(() => setDirectionsError(true));
   }
 
   return (
