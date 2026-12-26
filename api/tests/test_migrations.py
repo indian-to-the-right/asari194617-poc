@@ -63,6 +63,10 @@ def test_upgrade_keeps_accounts_sessions_and_content(tmp_path: Path, monkeypatch
 
         command.upgrade(config, "head")
         command.check(config)
+        indexes = {
+            index["name"]: index["column_names"] for index in inspect(engine).get_indexes("spots")
+        }
+        assert indexes["ix_spots_created_at_id"] == ["created_at", "id"]
         with TestClient(create_app()) as client:
             assert client.get("/healthz").status_code == 200
 
