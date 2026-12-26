@@ -21,7 +21,7 @@ npm ci
 npm run web
 ```
 
-ブラウザーでアプリを開き、送信したログインリンクを Mailpit の受信箱で開きます。ローカルの初期設定では招待コードなしで登録できます。[アプリ](http://localhost:8081)・[Mailpit](http://127.0.0.1:8025)・[OpenAPI](http://localhost:8000/docs)
+ブラウザーでアプリを開き、送信したログインリンクを Mailpit の受信箱で開きます。表示名とユーザー名を入力するとアカウントを作れます。 [アプリ](http://localhost:8081)・[Mailpit](http://127.0.0.1:8025)・[OpenAPI](http://localhost:8000/docs)
 
 ## 変更を確認する
 
@@ -40,6 +40,8 @@ npm run format:check
 npm run typecheck
 npm run test:coverage
 ```
+
+Vitest は `mobile/src` の `.test.ts` と `.test.tsx` を実行します。カバレッジの集計対象は [Vitest の設定](mobile/vitest.config.mts) に記載しています。
 
 作業用のブランチと worktree で実装とテストを行い、`git commit -S` で GPG 署名します。iPhoneでの確認はコミットSHA、ネイティブ構成の変更点、操作手順と期待結果を添えて確認用チャットへ1件依頼します。PR 上で `api`、`mobile`、`mariadb` の3つが通ったことを確認してからマージします。CI は API とモバイルの対象モジュールに80%のカバレッジを要求します。マージ後は、`main` のCIが通ったコミットを本番ホストが取得して配信します。
 

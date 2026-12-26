@@ -21,7 +21,7 @@ ExpoアプリがFastAPIにアクセスし、FastAPIがSQLAlchemy経由でMariaDB
 | メール認証と登録 | `POST /v1/auth/email/request`、`POST /v1/auth/email/verify`、`POST /v1/auth/register` |
 | 既存アカウントにメールを連携する | `POST /v1/auth/email/link` |
 | iOSでパスキーを登録・利用する | `/v1/auth/passkeys` 配下 |
-| セッションとアカウントを管理する | `POST /v1/auth/logout`、`GET /v1/me`、`DELETE /v1/me` |
+| セッションとアカウントを管理する | `POST /v1/auth/logout`、`POST /v1/auth/logout-others`、`GET /v1/me`、`DELETE /v1/me` |
 | スポットを探す | `GET /v1/spots`、`GET /v1/spots/{id}` |
 | 検索語を確認する | `GET /v1/spots/search-suggestions`、`POST /v1/spots/search-events` |
 | 施設の写真を取得する | `GET /v1/spot-photos/{id}` |
@@ -34,6 +34,12 @@ ExpoアプリがFastAPIにアクセスし、FastAPIがSQLAlchemy経由でMariaDB
 移行は既存の投稿、保存、セッションを保持します。メール未連携の既存アカウントでは、ログイン済みのiPhoneでメールを連携します。既存セッションも確認済みメールもないアカウントは、自動で本人を確認できないため運用者が別途確認します。
 
 ルートと検索履歴は端末に保存します。ルートの出発地と目的地は、Google Mapsで経路を開く際にだけGoogleへ渡します。検索回数は用意済みの候補と一致する語だけを集計します。
+
+## スポット一覧のページ送り
+
+`GET /v1/spots` は新着順の配列を返します。初回は `limit` と検索条件を指定し、続きは前ページ末尾の `created_at` を文字列のまま `before_created_at` に、`id` を `before_id` に指定します。検索・保存条件を維持し、結果が `limit` 未満なら終了します。検索条件やアカウントを変更した場合は先頭から読み込みます。
+
+APIを先に更新してから、カーソル対応のアプリを配信してください。旧アプリ用の `offset`（0〜10,000）と配列形式は維持します。1万件より先に読み進むにはアプリを更新してください。カーソルと正の `offset` の併用や、カーソルの片方だけの指定は422です。
 
 ## デモデータを確認する
 
