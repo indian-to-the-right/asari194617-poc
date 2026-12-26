@@ -1,6 +1,6 @@
 import { KeyRound, LogOut, Trash2, UserRound } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { Keyboard, Linking, StyleSheet, View } from 'react-native';
+import { Keyboard, Linking, Platform, StyleSheet, View } from 'react-native';
 
 import { api, messageForError } from '../../api';
 import { useSession } from '../../session';
@@ -14,6 +14,8 @@ import {
   ThemedText,
   useTheme,
 } from '../../ui';
+import { useDraftRecovery } from '../feed/DraftProvider';
+import { DraftLoginLink } from './DraftLoginLink';
 import { AuthError, AuthPage } from './AuthPage';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { passkeyErrorMessage } from './passkeyErrors';
@@ -74,6 +76,7 @@ function EmailForm({
   disabled?: boolean;
 }) {
   const { requestEmail, requestEmailLink } = useSession();
+  const { signingIn } = useDraftRecovery();
   const { spacing } = useTheme();
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -126,9 +129,13 @@ function EmailForm({
       ) : null}
       {sent ? (
         <>
-          <ThemedText accessibilityLiveRegion="polite">
-            届いたメールのリンクを開いてください。
-          </ThemedText>
+          {!link && signingIn && Platform.OS === 'web' ? (
+            <DraftLoginLink />
+          ) : (
+            <ThemedText accessibilityLiveRegion="polite">
+              届いたメールのリンクを開いてください。
+            </ThemedText>
+          )}
           <ThemedText tone="muted" variant="small">
             {email.trim()}
           </ThemedText>
