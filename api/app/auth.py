@@ -322,6 +322,9 @@ def bind_legacy_email(db: Session, user: User, link: AuthLink, settings: Setting
 def verify_email(
     payload: VerifyInput, db: Database, settings: AuthSettings, credentials: Credentials
 ) -> TokenResponse | RegistrationTicketResponse:
+    if db.get_bind().dialect.name in {"mysql", "mariadb"}:
+        # Let the conditional writes see the latest committed row after waiting for a lock.
+        db.connection(execution_options={"isolation_level": "READ COMMITTED"})
     link = read_link(db, payload.token, (SIGN_IN, LINK_EMAIL))
     if link.purpose == LINK_EMAIL:
         user = optional_user(credentials, db)

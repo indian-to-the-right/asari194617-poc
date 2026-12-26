@@ -1,14 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
 
-import { MapScreen } from '@/features/map';
+import { MapScreen, parseMapSpotId } from '@/features/map';
 
 export default function MapRoute() {
-  const { spotId } = useLocalSearchParams<{ spotId?: string }>();
-  const id = Number(spotId);
+  const { spotId } = useLocalSearchParams<{ spotId?: string | string[] }>();
 
   return (
     <MapScreen
-      spotId={Number.isSafeInteger(id) && id > 0 ? id : undefined}
+      spotId={parseMapSpotId(spotId)}
       onBack={() => {
         if (router.canGoBack()) router.back();
         else router.replace('/');
