@@ -91,6 +91,8 @@ interface Page {
 }
 
 export interface SpotFilters extends Page {
+  before_created_at?: string;
+  before_id?: number;
   q?: string;
   category?: SpotCategory;
   region?: string;
