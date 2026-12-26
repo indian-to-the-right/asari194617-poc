@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select, update
 
 from app import auth
+from app.config import Settings
 from app.models import AuthLink, AuthRateLimit, SessionToken, User, utcnow
 
 EMAIL = "rider@example.org"
@@ -89,8 +90,10 @@ def test_sign_up_then_sign_in_uses_email_and_opaque_tokens(client, outbox, sessi
         assert row.token_digest == auth.token_digest(mail_token)
         assert row.token_digest != mail_token
 
-    ticket = verify(client, mail_token).json()["registration_ticket"]
-    data = register(client, ticket)
+    verification = verify(client, mail_token)
+    assert verification.status_code == 200
+    assert set(verification.json()) == {"registration_ticket"}
+    data = register(client, verification.json()["registration_ticket"])
     assert data.status_code == 201
     account = data.json()
     assert account["user"] == {
@@ -125,16 +128,28 @@ def test_purpose_isolation_and_single_use(client, outbox):
     assert register(client, ticket).status_code == 400
 
 
-def test_wrong_invite_leaves_ticket_available(client, outbox, monkeypatch):
+@pytest.mark.parametrize("legacy_code", [None, "", "retired-invite"])
+def test_legacy_invite_environment_does_not_block_verified_signup(
+    client, outbox, monkeypatch, legacy_code
+):
+    monkeypatch.setenv("REQUIRE_REGISTRATION_CODE", "true")
+    if legacy_code is None:
+        monkeypatch.delenv("REGISTRATION_CODE", raising=False)
+    else:
+        monkeypatch.setenv("REGISTRATION_CODE", legacy_code)
     monkeypatch.setattr(
         client.app.state,
         "settings",
-        client.app.state.settings.model_copy(update={"registration_code": "試走会"}),
+        Settings(_env_file=None),
     )
+    assert register(client, ticket_for(client, outbox)).status_code == 201
+
+
+def test_registration_accepts_legacy_client_invite_field(client, outbox):
     ticket = ticket_for(client, outbox)
-    assert register(client, ticket).status_code == 403
-    assert register(client, ticket, registration_code="wrong").status_code == 403
-    assert register(client, ticket, registration_code="試走会").status_code == 201
+    account = register(client, ticket, registration_code="old-client-code")
+    assert account.status_code == 201
+    assert client.get("/v1/me", headers=bearer(account.json()["token"])).status_code == 200
 
 
 def test_conflicting_username_leaves_ticket_available(client, outbox):

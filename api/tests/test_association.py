@@ -54,6 +54,7 @@ def test_migration_guide_is_public_and_does_not_collect_credentials() -> None:
     assert response.headers["referrer-policy"] == "no-referrer"
     assert "form-action 'none'" in response.headers["content-security-policy"]
     assert "untrusted_marker" not in response.text
+    assert "招待コード" not in response.text
     assert "<form" not in response.text
     assert "<script" not in response.text
     for instruction in (

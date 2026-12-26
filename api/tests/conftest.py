@@ -27,7 +27,6 @@ def client() -> Iterator[TestClient]:
     settings = Settings(
         _env_file=None,
         database_url=database_url,
-        registration_code=None,
         google_maps_api_key=None,
         google_maps_url_signing_secret=None,
         google_places_api_key=None,
