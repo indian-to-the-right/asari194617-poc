@@ -21,7 +21,7 @@ npm ci
 npm run web
 ```
 
-ブラウザーでアプリを開き、送信したログインリンクを Mailpit の受信箱で開きます。ローカルの初期設定では招待コードなしで登録できます。[アプリ](http://localhost:8081)・[Mailpit](http://127.0.0.1:8025)・[OpenAPI](http://localhost:8000/docs)
+ブラウザーでアプリを開き、送信したログインリンクを Mailpit の受信箱で開きます。表示名とユーザー名を入力するとアカウントを作れます。 [アプリ](http://localhost:8081)・[Mailpit](http://127.0.0.1:8025)・[OpenAPI](http://localhost:8000/docs)
 
 ## 変更を確認する
 

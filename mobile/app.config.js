@@ -27,6 +27,10 @@ module.exports = {
       `webcredentials:${associatedDomain}`,
     ],
     config: { usesNonExemptEncryption: false },
+    infoPlist: {
+      NSLocationWhenInUseUsageDescription:
+        '地図に現在地を表示する場合に、位置情報を使用します。このバージョンでは位置情報へのアクセスを求めません。',
+    },
   },
   android: {
     package: 'com.asari194617.geekpoc',
