@@ -5,19 +5,44 @@ from threading import Barrier
 from unittest.mock import patch
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import event, select
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.pool import StaticPool
 
 from app import metrics
+from app.config import Settings
 from app.db import commit_reaction
-from app.models import DailyMetric, Favorite, Post, Spot, User
+from app.main import create_app
+from app.models import Base, DailyMetric, Favorite, Post, Spot, User
 
 
-@pytest.fixture(autouse=True)
-def separate_connections(tmp_path, monkeypatch):
-    # Concurrent requests need separate DB connections, even in SQLite CI.
-    if not os.environ.get("TEST_DATABASE_URL"):
-        monkeypatch.setenv("TEST_DATABASE_URL", f"sqlite:///{tmp_path / 'metrics.db'}")
+@pytest.fixture(name="client")
+def metrics_client(request, tmp_path):
+    url = make_url(os.environ.get("TEST_DATABASE_URL") or "sqlite://")
+    if url.get_backend_name() != "sqlite":
+        # Keep the shared client fixture and its dedicated MariaDB database guard.
+        yield request.getfixturevalue("client")
+        return
+    if url.database not in (None, "", ":memory:"):
+        pytest.fail("TEST_DATABASE_URL must use in-memory SQLite or a dedicated MariaDB.")
+
+    # Only this fixture owns the file. Never expose its path via TEST_DATABASE_URL.
+    # Concurrent transactions cannot share the single in-memory SQLite connection.
+    settings = Settings(_env_file=None, database_url=f"sqlite:///{tmp_path / 'metrics.db'}")
+    application = create_app(settings)
+    Base.metadata.create_all(application.state.engine)
+    with TestClient(application) as test_client:
+        yield test_client
+
+
+def test_metrics_client_rejects_persistent_sqlite(tmp_path, monkeypatch, request):
+    database = tmp_path / "persistent.db"
+    monkeypatch.setenv("TEST_DATABASE_URL", f"sqlite:///{database}")
+    with pytest.raises(pytest.fail.Exception, match="in-memory SQLite"):
+        request.getfixturevalue("client")
+    assert not database.exists()
 
 
 @pytest.fixture(params=["favorite", "like"])
@@ -72,6 +97,7 @@ def test_count_only_state_changes_across_jst_midnight(
 def test_concurrent_writes_count_distinct_changes(
     client, session_factory, auth_header, create_test_user, reaction
 ):
+    assert not isinstance(client.app.state.engine.pool, StaticPool)
     path, metric = reaction
     other = create_test_user(username="second")
     barrier = Barrier(3, timeout=5)
