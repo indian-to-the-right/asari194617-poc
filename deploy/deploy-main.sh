@@ -30,13 +30,20 @@ compose() {
     --file "$configuration/compose.production.yml" "$@"
 }
 
+record_target() {
+  printf '%s %s\n' "$commit" "$1" > deployment-target.tmp
+  mv deployment-target.tmp deployment-target
+}
+
 main=$(github 'commits/main')
 commit=$(jq -er '.sha | select(test("^[0-9a-f]{40}$"))' <<< "$main")
+record_target deployment_pending
 previous=$(cat current-commit 2>/dev/null || true)
 if [[ "$commit" == "$previous" ]]; then
   exit 0
 fi
 if ! jq -e '.commit.verification.verified == true' <<< "$main" >/dev/null; then
+  record_target signature_unverified
   printf 'Waiting for a verified signature on main (%s).\n' "$commit"
   exit 0
 fi
@@ -46,11 +53,15 @@ run=$(jq -r --arg commit "$commit" --arg repo "$repository" '
   [.workflow_runs[] | select(
     .head_sha == $commit and .head_branch == "main" and
     .head_repository.full_name == $repo and
-    (.event == "push" or .event == "workflow_dispatch") and
-    .conclusion == "success"
-  )] | first | if . then "\(.id)/attempts/\(.run_attempt)" else empty end
+    (.event == "push" or .event == "workflow_dispatch")
+  )] as $runs |
+  ($runs | map(select(.conclusion == "success")) | first) as $success |
+  if $success then "\($success.id)/attempts/\($success.run_attempt)"
+  elif $runs[0].conclusion != null then "ci_failed"
+  else "ci_pending" end
 ' <<< "$runs")
-if [[ -z "$run" ]]; then
+if [[ "$run" == ci_failed || "$run" == ci_pending ]]; then
+  record_target "$run"
   printf 'Waiting for successful CI on main (%s).\n' "$commit"
   exit 0
 fi
@@ -63,6 +74,7 @@ if ! jq -e '
   index("mariadb") != null and index("publish-api") != null and
   index("deploy-ready") != null
 ' <<< "$jobs" >/dev/null; then
+  record_target required_checks_missing
   printf 'Waiting for all production checks on main (%s).\n' "$commit"
   exit 0
 fi

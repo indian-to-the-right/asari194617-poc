@@ -60,6 +60,8 @@ MariaDB の環境変数は、空のデータディレクトリで初期化する
 
 ## 稼働状況と更新結果を確認する
 
+本番への反映が遅れた場合の通知先と判定時間は[デプロイの遅延監視](deploy-monitor.md)で設定します。
+
 ```sh
 ssh mirai-sv-codex
 sudo -n systemctl list-timers geek-poc-deploy.timer

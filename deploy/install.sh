@@ -49,3 +49,4 @@ install -o root -g root -m 0755 "$root/deploy/deploy-main.sh" /usr/local/lib/gee
 install -o root -g root -m 0755 "$root/deploy/backup-db.sh" "$root/deploy/restore-check.sh" /usr/local/lib/geek-poc/
 install -o root -g root -m 0644 "$root/deploy/systemd/"*.service "$root/deploy/systemd/"*.timer /etc/systemd/system/
 systemctl daemon-reload
+install -o root -g root -m 0755 "$root/deploy/deploy-monitor.sh" /usr/local/lib/geek-poc/
