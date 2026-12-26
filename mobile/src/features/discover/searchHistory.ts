@@ -13,10 +13,10 @@ export const SEED_SEARCH_TERMS = [
   '燕市',
 ] as const;
 
-type HistoryAction =
-  | { type: 'remember'; query: string }
-  | { type: 'remove'; query: string }
-  | { type: 'clear' };
+export type HistoryDeletion =
+  { type: 'remove'; query: string } | { type: 'clear' };
+
+type HistoryAction = { type: 'remember'; query: string } | HistoryDeletion;
 
 type HistoryStorage = {
   read: () => Promise<string | null>;
@@ -82,23 +82,29 @@ export function createSearchHistory(storage: HistoryStorage) {
     return pending;
   }
 
-  function dispatch(action: HistoryAction): Promise<void> {
-    pending = load().then(async () => {
+  function dispatch(action: HistoryAction): Promise<boolean> {
+    const result = load().then(async () => {
       const next = updateHistory(snapshot, action);
-      if (
-        next.length === snapshot.length &&
-        next.every((item, index) => item === snapshot[index])
-      ) {
-        return;
+      const changed =
+        next.length !== snapshot.length ||
+        next.some((item, index) => item !== snapshot[index]);
+      const remembering = action.type === 'remember';
+      if (remembering) {
+        if (!changed) return true;
+        // Searches can still be recalled during this session without storage.
+        publish(next);
       }
-      publish(next);
       try {
         await storage.write(JSON.stringify(next));
       } catch {
-        // The history stays usable in this app session if the OS denies storage.
+        return false;
       }
+      // Keep the delete controls available until the change is durable.
+      if (!remembering && changed) publish(next);
+      return true;
     });
-    return pending;
+    pending = result.then(() => undefined);
+    return result;
   }
 
   return {

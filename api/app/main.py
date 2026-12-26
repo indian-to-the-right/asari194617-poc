@@ -1,16 +1,31 @@
+import json
+import logging
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from time import perf_counter
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
+from sqlalchemy import select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import association, auth, maps, metrics, passkeys, place_photos, social, spots
 from app.config import Settings
 from app.db import Database, build_engine, build_session_factory
+from app.models import Base
+
+# Resolve every mapped column in one round trip without reading any data.
+# A newer schema can have extra columns during an application rollback.
+schema_probe = union_all(
+    *(
+        select(1).select_from(select(table).limit(0).subquery())
+        for table in Base.metadata.tables.values()
+    )
+)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -35,15 +50,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_origins=settings.cors_origins,
             allow_methods=["GET", "POST", "PUT", "DELETE"],
             allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+            expose_headers=["X-Request-ID"],
         )
 
     @application.middleware("http")
-    async def disable_client_caching(
+    async def response_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        started = perf_counter()
+        # nginx replaces incoming IDs. Direct clients may omit the header.
+        request_id = request.headers.get("X-Request-ID", "")
+        if not re.fullmatch("[a-f0-9]{32}", request_id):
+            request_id = uuid4().hex
         response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
         if request.url.path.startswith("/v1/"):
             response.headers["Cache-Control"] = "private, no-store"
+        if reason := getattr(request.state, "failure_reason", None):
+            logging.getLogger(__name__).warning(
+                json.dumps(
+                    {
+                        "request_id": request_id,
+                        "reason": reason,
+                        "status": response.status_code,
+                        "duration_ms": round((perf_counter() - started) * 1000, 2),
+                    }
+                )
+            )
         return response
 
     @application.exception_handler(RequestValidationError)
@@ -56,6 +89,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ]
         return JSONResponse(status_code=422, content={"detail": errors})
 
+    @application.get("/v1/capabilities", tags=["release"])
+    def capabilities() -> dict[str, list[str]]:
+        supported = ["spots-v1", "posts-v1"]
+        if settings.mail_transport == "smtp" or settings.resend_api_key:
+            supported.extend(("email-sign-in-v1", "open-registration-v1"))
+        if settings.passkey_rp_id and settings.passkey_allowed_origins:
+            supported.append("passkeys-v1")
+        return {"capabilities": supported}
+
     @application.get("/livez", tags=["health"])
     def liveness() -> dict[str, str]:
         return {"status": "ok"}
@@ -63,7 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.get("/healthz", tags=["health"])
     def readiness(db: Database) -> dict[str, str]:
         try:
-            db.execute(text("SELECT 1"))
+            db.execute(schema_probe).close()
         except SQLAlchemyError as exc:
             raise HTTPException(status_code=503, detail="database unavailable") from exc
         return {"status": "ok"}

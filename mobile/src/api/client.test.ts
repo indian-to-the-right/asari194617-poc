@@ -93,7 +93,6 @@ describe('the mobile API', () => {
       ...ticket,
       username: user.username,
       display_name: user.display_name,
-      registration_code: 'code',
     };
     const fetcher = mockFetch();
     fetcher
@@ -153,10 +152,12 @@ describe('the mobile API', () => {
     fetcher
       .mockResolvedValueOnce(Response.json(user))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     const client = createApi({ baseUrl: testOrigin, fetcher });
 
     await expect(client.getMe('session')).resolves.toEqual(user);
+    await expect(client.logoutOthers('session')).resolves.toBeUndefined();
     await expect(client.logout('session')).resolves.toBeUndefined();
     await expect(client.deleteMe('session')).resolves.toBeUndefined();
 
@@ -168,6 +169,7 @@ describe('the mobile API', () => {
       ]),
     ).toEqual([
       ['/v1/me', 'GET', 'Bearer session'],
+      ['/v1/auth/logout-others', 'POST', 'Bearer session'],
       ['/v1/auth/logout', 'POST', 'Bearer session'],
       ['/v1/me', 'DELETE', 'Bearer session'],
     ]);

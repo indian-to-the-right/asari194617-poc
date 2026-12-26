@@ -44,6 +44,31 @@ def test_aasa_is_disabled_without_team_id(path: str) -> None:
     assert response.headers["content-type"] == "application/json"
 
 
+def test_migration_guide_is_public_and_does_not_collect_credentials() -> None:
+    settings = Settings(_env_file=None, database_url="sqlite://", magic_link_ttl_minutes=7)
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/auth/migration?token=untrusted_marker", follow_redirects=False)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "form-action 'none'" in response.headers["content-security-policy"]
+    assert "untrusted_marker" not in response.text
+    assert "招待コード" not in response.text
+    assert "<form" not in response.text
+    assert "<script" not in response.text
+    for instruction in (
+        "TestFlight",
+        "最新版に更新",
+        "有効期限が切れる前に",
+        "メールアドレスを登録する",
+        "7分以内",
+        "フィードバック",
+        "本人確認",
+    ):
+        assert instruction in response.text
+
+
 def test_email_landing_is_static_and_limits_script_and_styles_to_embedded_content() -> None:
     settings = Settings(
         _env_file=None, database_url="sqlite://", apple_team_id=None, email_web_app_origin=None

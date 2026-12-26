@@ -1,6 +1,13 @@
-import { KeyRound, LogOut, Trash2, UserRound } from 'lucide-react-native';
+import {
+  KeyRound,
+  LogOut,
+  Route,
+  ShieldCheck,
+  Trash2,
+  UserRound,
+} from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { Keyboard, StyleSheet, View } from 'react-native';
+import { Keyboard, Linking, Platform, StyleSheet, View } from 'react-native';
 
 import { api, messageForError } from '../../api';
 import { useSession } from '../../session';
@@ -9,16 +16,21 @@ import {
   Card,
   Row,
   ScreenHeader,
+  SettingsGroup,
+  SettingsRow,
   State,
   TextField,
   ThemedText,
   useTheme,
 } from '../../ui';
+import { useDraftRecovery } from '../feed/DraftProvider';
+import { DraftLoginLink } from './DraftLoginLink';
 import { AuthError, AuthPage } from './AuthPage';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { passkeyErrorMessage } from './passkeyErrors';
 import { PasskeySettings } from './PasskeySettings';
 import { getPasskey, isPasskeySupported } from './passkeys';
+import { LogoutNotice, OtherSessions } from './SessionControls';
 
 const styles = StyleSheet.create({
   identity: { flex: 1 },
@@ -29,6 +41,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  hidden: { display: 'none' },
 });
 
 type AccountScreenProps = {
@@ -39,6 +52,32 @@ type AccountScreenProps = {
 
 type AccountAction = 'logout' | 'delete';
 
+function MigrationHelp() {
+  const [error, setError] = useState<string | null>(null);
+
+  async function openGuide() {
+    setError(null);
+    try {
+      await Linking.openURL(`${api.baseUrl}/auth/migration`);
+    } catch {
+      setError(
+        '案内を開けませんでした。TestFlightで「よりみちライド」のフィードバックから「アカウント復旧希望」とお知らせください。',
+      );
+    }
+  }
+
+  return (
+    <>
+      <Button
+        label="旧版からの移行・アカウントの復旧方法"
+        onPress={() => void openGuide()}
+        variant="ghost"
+      />
+      <AuthError message={error} />
+    </>
+  );
+}
+
 function EmailForm({
   link = false,
   disabled = false,
@@ -47,6 +86,7 @@ function EmailForm({
   disabled?: boolean;
 }) {
   const { requestEmail, requestEmailLink } = useSession();
+  const { signingIn } = useDraftRecovery();
   const { spacing } = useTheme();
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -88,15 +128,24 @@ function EmailForm({
   return (
     <Card style={{ gap: spacing.md }}>
       {link ? (
-        <ThemedText accessibilityRole="header" variant="subheading">
-          メールアドレスを登録する
-        </ThemedText>
+        <>
+          <ThemedText accessibilityRole="header" variant="subheading">
+            メールアドレスを登録する
+          </ThemedText>
+          <ThemedText>
+            以前のパスワードは使えません。ログインの有効期限が切れる前に、この端末でメールのリンクを開いて登録してください。
+          </ThemedText>
+        </>
       ) : null}
       {sent ? (
         <>
-          <ThemedText accessibilityLiveRegion="polite">
-            届いたメールのリンクを開いてください。
-          </ThemedText>
+          {!link && signingIn && Platform.OS === 'web' ? (
+            <DraftLoginLink />
+          ) : (
+            <ThemedText accessibilityLiveRegion="polite">
+              届いたメールのリンクを開いてください。
+            </ThemedText>
+          )}
           <ThemedText tone="muted" variant="small">
             {email.trim()}
           </ThemedText>
@@ -109,7 +158,7 @@ function EmailForm({
           editable={!disabled && !busy}
           error={fieldError}
           keyboardType="email-address"
-          label="メールアドレスを入力する"
+          label="メールアドレス"
           maxLength={254}
           onChangeText={(value) => {
             setEmail(value);
@@ -123,7 +172,7 @@ function EmailForm({
       )}
       {!link && !sent ? (
         <ThemedText tone="muted" variant="small">
-          はじめての方も、届いたリンクからアカウントを作れます。
+          初めての方は、届いたリンクからアカウントを作れます。
         </ThemedText>
       ) : null}
       <AuthError message={error} />
@@ -145,6 +194,7 @@ function EmailForm({
           variant="ghost"
         />
       ) : null}
+      <MigrationHelp />
     </Card>
   );
 }
@@ -182,6 +232,7 @@ function SignIn({
   return (
     <>
       <ScreenHeader title="ログインする" />
+      <LogoutNotice />
       <EmailForm disabled={busy} />
       {supported ? (
         <>
@@ -199,17 +250,37 @@ function SignIn({
   );
 }
 
+function SavedRoutesRow({ onPress }: { onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <SettingsRow
+      icon={<Route color={colors.primary} size={20} />}
+      label="保存したルート"
+      onPress={onPress}
+    />
+  );
+}
+
 function AccountDetails({
   supported,
   onOpenRoutes,
 }: Pick<AccountScreenProps, 'onOpenRoutes'> & { supported: boolean }) {
   const { user, token, signOut, deleteAccount } = useSession();
   const { colors, spacing } = useTheme();
+  const [security, setSecurity] = useState<'unopened' | 'open' | 'closed'>(
+    'unopened',
+  );
   const [action, setAction] = useState<AccountAction | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
   const deleting = action === 'delete';
+  const securityOpen = security === 'open';
+
+  function toggleSecurity() {
+    if (securityOpen) Keyboard.dismiss();
+    setSecurity((current) => (current === 'open' ? 'closed' : 'open'));
+  }
 
   async function confirm() {
     if (action === null || submitting.current) return;
@@ -263,30 +334,48 @@ function AccountDetails({
           </View>
         </Row>
       </Card>
-      {!user.has_email ? (
-        <EmailForm key={user.id} link />
-      ) : token ? (
-        <PasskeySettings supported={supported} token={token} />
-      ) : null}
-      {onOpenRoutes ? (
-        <Button
-          label="保存したルートを見る"
-          onPress={onOpenRoutes}
-          variant="secondary"
+      <SettingsGroup>
+        {onOpenRoutes ? <SavedRoutesRow onPress={onOpenRoutes} /> : null}
+        <SettingsRow
+          detail={
+            user.has_email ? undefined : 'メールアドレスを登録してください'
+          }
+          expanded={securityOpen}
+          icon={<ShieldCheck color={colors.primary} size={20} />}
+          label="ログインとセキュリティ"
+          onPress={toggleSecurity}
         />
+      </SettingsGroup>
+      <LogoutNotice />
+      {security !== 'unopened' ? (
+        <View
+          accessibilityElementsHidden={!securityOpen}
+          aria-hidden={!securityOpen}
+          importantForAccessibility={
+            securityOpen ? 'auto' : 'no-hide-descendants'
+          }
+          style={[{ gap: spacing.md }, !securityOpen && styles.hidden]}
+        >
+          {!user.has_email ? (
+            <EmailForm link />
+          ) : token ? (
+            <PasskeySettings supported={supported} token={token} />
+          ) : null}
+          <SettingsGroup>
+            <OtherSessions />
+            <SettingsRow
+              icon={<LogOut color={colors.text} size={18} />}
+              label="ログアウトする"
+              onPress={() => setAction('logout')}
+            />
+            <SettingsRow
+              icon={<Trash2 color={colors.danger} size={18} />}
+              label="アカウントを削除する"
+              onPress={() => setAction('delete')}
+            />
+          </SettingsGroup>
+        </View>
       ) : null}
-      <Button
-        icon={<LogOut color={colors.text} size={18} />}
-        label="ログアウトする"
-        onPress={() => setAction('logout')}
-        variant="secondary"
-      />
-      <Button
-        icon={<Trash2 color={colors.danger} size={18} />}
-        label="アカウントを削除する"
-        onPress={() => setAction('delete')}
-        variant="danger"
-      />
       {action ? (
         <ConfirmationDialog
           action={deleting ? '削除する' : 'ログアウトする'}
@@ -296,7 +385,9 @@ function AccountDetails({
           message={
             deleting
               ? '投稿や保存したスポットも削除されます。削除した内容は復元できません。'
-              : undefined
+              : user.has_email
+                ? undefined
+                : 'メールアドレスが未登録です。今ログアウトすると、この端末から再ログインできません。先にメールアドレスを登録してください。'
           }
           onCancel={cancel}
           onConfirm={() => void confirm()}
@@ -347,11 +438,9 @@ export function AccountScreen({
         <SignIn onComplete={onComplete} supported={supported} />
       )}
       {!user && onOpenRoutes ? (
-        <Button
-          label="保存したルートを見る"
-          onPress={onOpenRoutes}
-          variant="secondary"
-        />
+        <SettingsGroup>
+          <SavedRoutesRow onPress={onOpenRoutes} />
+        </SettingsGroup>
       ) : null}
       {onBack ? <Button label="戻る" onPress={onBack} variant="ghost" /> : null}
     </AuthPage>

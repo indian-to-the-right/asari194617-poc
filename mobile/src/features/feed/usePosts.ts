@@ -1,8 +1,15 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useReducer, useRef } from 'react';
+import {
+  useCallback,
+  useMemo,
+  useReducer,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 
 import { api, messageForError, type Post, type PostFilters } from '@/api';
 
+import { postChangesFor, visiblePosts } from './postChanges';
 import {
   before,
   collectNewerPosts,
@@ -20,6 +27,16 @@ export function usePosts(
   located = false,
 ) {
   const [page, dispatch] = useReducer(updatePostPage, initialPage);
+  const updates = useMemo(() => postChangesFor(token), [token]);
+  const changes = useSyncExternalStore(
+    updates.subscribe,
+    updates.getSnapshot,
+    updates.getSnapshot,
+  );
+  const posts = useMemo(
+    () => visiblePosts(page.posts, changes),
+    [page.posts, changes],
+  );
   const scope = useMemo(
     () => ({ spotId, token, located }),
     [spotId, token, located],
@@ -47,6 +64,7 @@ export function usePosts(
         return;
       cancel();
       const controller = new AbortController();
+      const atStart = updates.getSnapshot();
       active.current = { controller, phase };
       dispatch({ type: 'load', phase });
 
@@ -78,6 +96,7 @@ export function usePosts(
           ) {
             throw new Error('The post cursor did not advance');
           }
+          updates.syncCounts(results, atStart);
           loadedScope.current = scope;
           if (direction === 'older' && bound) {
             completedOlderPage.current = { scope, bound };
@@ -96,7 +115,7 @@ export function usePosts(
         if (active.current?.controller === controller) active.current = null;
       }
     },
-    [cancel, scope],
+    [cancel, scope, updates],
   );
 
   useFocusEffect(
@@ -110,9 +129,14 @@ export function usePosts(
     }, [cancel, read, scope]),
   );
 
-  function applyChange(action: Parameters<typeof updatePostPage>[1]) {
+  function prepend(post: Post) {
     cancel();
-    dispatch(action);
+    dispatch({ type: 'prepend', post });
+  }
+
+  function setLiked(id: number, liked: boolean) {
+    const post = posts.find((item) => item.id === id);
+    if (post) updates.setLiked(post, liked);
   }
 
   function refresh() {
@@ -140,13 +164,12 @@ export function usePosts(
   }
 
   return {
-    page,
+    page: { ...page, posts },
     refresh,
     loadMore,
     retry,
-    prepend: (post: Post) => applyChange({ type: 'prepend', post }),
-    remove: (id: number) => applyChange({ type: 'remove', id }),
-    setLiked: (id: number, liked: boolean) =>
-      applyChange({ type: 'like', id, liked }),
+    prepend,
+    remove: updates.remove,
+    setLiked,
   };
 }

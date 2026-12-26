@@ -6,7 +6,7 @@ import {
   MapPin,
   SquareParking,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Linking, ScrollView, StyleSheet, View } from 'react-native';
 
 import { api, messageForError, spotCategoryNames, type Spot } from '@/api';
@@ -25,6 +25,7 @@ import {
   useTheme,
 } from '@/ui';
 
+import { favoriteFor, useFavorites, useFavoriteStore } from '../favorites';
 import { SpotPosts } from '../feed';
 import { createDirections } from './directions';
 
@@ -101,38 +102,17 @@ function SpotDetailContent({
   onRequireAccount,
 }: Omit<DetailProps, 'id'> & { spot: Spot; token: string | null }) {
   const { colors, spacing } = useTheme();
-  const [saved, setSaved] = useState(spot.saved);
-  const [saving, setSaving] = useState(false);
-  const favoriteInFlight = useRef(false);
-  const [favoriteError, setFavoriteError] = useState<string>();
+  const { changes, toggle } = useFavorites();
+  const {
+    saved,
+    pending: saving,
+    error: favoriteError,
+  } = favoriteFor(changes, spot);
   const [directionsError, setDirectionsError] = useState(false);
 
   function changeFavorite() {
-    if (favoriteInFlight.current) return;
-    if (!token) {
-      onRequireAccount();
-      return;
-    }
-
-    const nextSaved = !saved;
-    favoriteInFlight.current = true;
-    setFavoriteError(undefined);
-    setSaving(true);
-    void api
-      .setFavorite(spot.id, nextSaved, token)
-      .then(() => setSaved(nextSaved))
-      .catch((error: unknown) => {
-        setFavoriteError(
-          messageForError(
-            error,
-            '保存状態を変更できませんでした。もう一度お試しください。',
-          ),
-        );
-      })
-      .finally(() => {
-        favoriteInFlight.current = false;
-        setSaving(false);
-      });
+    if (token) void toggle(spot);
+    else onRequireAccount();
   }
 
   const [directions] = useState(() => createDirections(api.recordDirection));
@@ -246,6 +226,7 @@ function SpotDetailContent({
 
 export function SpotDetailScreen({ id, ...props }: DetailProps) {
   const { status, token } = useSession();
+  const { beginRead } = useFavoriteStore();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<SpotResult>();
   const request = useMemo(() => ({ id, token, attempt }), [id, token, attempt]);
@@ -254,11 +235,13 @@ export function SpotDetailScreen({ id, ...props }: DetailProps) {
     if (status !== 'ready') return;
 
     const controller = new AbortController();
+    const reconcile = beginRead();
     void api
       .getSpot(request.id, request.token, controller.signal)
       .then((spot) => {
-        if (!controller.signal.aborted)
-          setResult({ request, spot, status: 'ready' });
+        if (controller.signal.aborted) return;
+        reconcile([spot]);
+        setResult({ request, spot, status: 'ready' });
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
@@ -271,7 +254,7 @@ export function SpotDetailScreen({ id, ...props }: DetailProps) {
       });
 
     return () => controller.abort();
-  }, [request, status]);
+  }, [request, status, beginRead]);
 
   if (status !== 'ready' || result?.request !== request) {
     return (

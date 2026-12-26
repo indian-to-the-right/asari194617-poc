@@ -54,6 +54,22 @@ it('changes palette while preserving component geometry when the color scheme ch
 });
 
 describe.each(['light', 'dark'] as const)('%s palette', (scheme) => {
+  it.each(['surface', 'background', 'surfaceSubtle'] as const)(
+    'keeps the input boundary visible against %s',
+    (background) => {
+      const { colors } = themeForColorScheme(scheme);
+      for (const border of [
+        colors.inputBorder,
+        colors.primary,
+        colors.danger,
+      ]) {
+        expect(
+          contrastRatio(border, colors[background]),
+        ).toBeGreaterThanOrEqual(3);
+      }
+    },
+  );
+
   it.each(readablePairs)(
     '%s on %s meets normal text contrast',
     (foreground, background) => {

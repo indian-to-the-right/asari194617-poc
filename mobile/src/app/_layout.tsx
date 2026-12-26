@@ -6,6 +6,8 @@ import {
 } from 'expo-router/react-navigation';
 import { StatusBar } from 'expo-status-bar';
 
+import { FavoriteProvider } from '@/features/favorites';
+import { DraftProvider } from '@/features/feed/DraftProvider';
 import { SessionProvider } from '@/session';
 import { useTheme } from '@/ui';
 
@@ -28,21 +30,25 @@ export default function RootLayout() {
       }}
     >
       <SessionProvider>
-        <StatusBar style={isDark ? 'light' : 'dark'} />
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: colors.background },
-          }}
-        >
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="spots/[id]" />
-          <Stack.Screen name="map" />
-          <Stack.Screen name="routes" />
-          <Stack.Screen name="onboarding" />
-          <Stack.Screen name="auth/start" />
-          <Stack.Screen name="auth/verify" />
-        </Stack>
+        <FavoriteProvider>
+          <DraftProvider>
+            <StatusBar style={isDark ? 'light' : 'dark'} />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.background },
+              }}
+            >
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen name="spots/[id]" />
+              <Stack.Screen name="map" />
+              <Stack.Screen name="routes" />
+              <Stack.Screen name="onboarding" />
+              <Stack.Screen name="auth/start" />
+              <Stack.Screen name="auth/verify" />
+            </Stack>
+          </DraftProvider>
+        </FavoriteProvider>
       </SessionProvider>
     </ThemeProvider>
   );

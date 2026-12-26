@@ -1,0 +1,17 @@
+[Unit]
+Description=Delete expired Yorimichi Ride sessions
+After=docker.service
+Requires=docker.service
+ConditionPathExists=/var/lib/geek-poc/current-commit
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/geek-poc/cleanup-sessions.sh
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+StateDirectory=geek-poc
+StateDirectoryMode=0700

@@ -12,7 +12,6 @@ export interface Registration {
   registration_ticket: string;
   username: string;
   display_name: string;
-  registration_code?: string;
 }
 
 export interface AuthSession {
@@ -92,6 +91,8 @@ interface Page {
 }
 
 export interface SpotFilters extends Page {
+  before_created_at?: string;
+  before_id?: number;
   q?: string;
   category?: SpotCategory;
   region?: string;
