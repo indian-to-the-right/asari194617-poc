@@ -1,0 +1,61 @@
+from collections.abc import Iterator, Mapping
+from typing import Annotated
+
+from fastapi import Depends, Request
+from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.dialects.mysql import insert as insert_mysql
+from sqlalchemy.dialects.sqlite import insert as insert_sqlite
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from .models import Base
+
+
+def build_engine(database_url: str) -> Engine:
+    url = make_url(database_url)
+    if url.get_backend_name() != "sqlite":
+        return create_engine(url, pool_pre_ping=True, pool_recycle=1800, hide_parameters=True)
+
+    use_memory_database = url.database in (None, "", ":memory:")
+    engine = create_engine(
+        url,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool if use_memory_database else None,
+        hide_parameters=True,
+    )
+
+    @event.listens_for(engine, "connect")
+    def enable_foreign_keys(connection, _record):
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA foreign_keys = ON")
+        cursor.close()
+
+    return engine
+
+
+def build_session_factory(engine: Engine) -> sessionmaker[Session]:
+    return sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def get_db(request: Request) -> Iterator[Session]:
+    with request.app.state.session_factory() as session:
+        yield session
+
+
+Database = Annotated[Session, Depends(get_db)]
+
+
+def insert_if_absent(
+    db: Session, model: type[Base], *, values: Mapping[str, int | str], key_column: str
+) -> None:
+    """Insert a row or preserve the existing row when its key already exists."""
+    if db.get_bind().dialect.name == "sqlite":
+        statement = insert_sqlite(model).values(**values).on_conflict_do_nothing()
+    else:
+        statement = (
+            insert_mysql(model)
+            .values(**values)
+            .on_duplicate_key_update({key_column: values[key_column]})
+        )
+    db.execute(statement)

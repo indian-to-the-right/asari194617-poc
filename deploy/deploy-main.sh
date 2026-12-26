@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+project=/var/lib/geek-poc
+configuration=/etc/geek-poc
+repository=indian-to-the-right/asari194617-poc
+github_api=https://api.github.com/repos/$repository
+git_remote=https://github.com/$repository.git
+images=geek-poc-api
+head_ref=refs/remotes/origin/main
+export DOCKER_CONFIG="$project/docker"
+export GIT_TERMINAL_PROMPT=0
+
+cd "$project"
+exec 9>.deployment.lock
+flock -n 9 || exit 0
+
+github() {
+  curl --fail --silent --show-error --max-time 15 --retry 2 --retry-max-time 45 \
+    --proto '=https' --header 'Accept: application/vnd.github+json' \
+    "$github_api/$1"
+}
+
+compose() {
+  docker compose --env-file "$configuration/runtime.env" \
+    --file "$configuration/compose.yml" \
+    --file "$configuration/compose.production.yml" "$@"
+}
+
+main=$(github 'commits/main')
+commit=$(jq -er '.sha | select(test("^[0-9a-f]{40}$"))' <<< "$main")
+previous=$(cat current-commit 2>/dev/null || true)
+if [[ "$commit" == "$previous" ]]; then
+  exit 0
+fi
+if ! jq -e '.commit.verification.verified == true' <<< "$main" >/dev/null; then
+  printf 'Waiting for a verified signature on main (%s).\n' "$commit"
+  exit 0
+fi
+
+runs=$(github "actions/workflows/ci.yml/runs?branch=main&head_sha=$commit&per_page=25")
+run=$(jq -r --arg commit "$commit" --arg repo "$repository" '
+  [.workflow_runs[] | select(
+    .head_sha == $commit and .head_branch == "main" and
+    .head_repository.full_name == $repo and
+    (.event == "push" or .event == "workflow_dispatch") and
+    .conclusion == "success"
+  )] | first | if . then "\(.id)/attempts/\(.run_attempt)" else empty end
+' <<< "$runs")
+if [[ -z "$run" ]]; then
+  printf 'Waiting for successful CI on main (%s).\n' "$commit"
+  exit 0
+fi
+[[ "$run" =~ ^[0-9]+/attempts/[0-9]+$ ]]
+
+jobs=$(github "actions/runs/$run/jobs?per_page=100")
+if ! jq -e '
+  [.jobs[] | select(.conclusion == "success") | .name] |
+  index("api") != null and index("mobile") != null and
+  index("mariadb") != null and index("deploy-ready") != null
+' <<< "$jobs" >/dev/null; then
+  printf 'Waiting for all production checks on main (%s).\n' "$commit"
+  exit 0
+fi
+
+if [[ ! -d source.git ]]; then
+  git init --quiet --bare source.git
+fi
+git -C source.git fetch --quiet --no-tags "$git_remote" "+refs/heads/main:$head_ref"
+if [[ $(git -C source.git rev-parse "$head_ref") != "$commit" ]]; then
+  printf 'Main moved during fetch. Will check again.\n'
+  exit 0
+fi
+if [[ -n "$previous" ]]; then
+  [[ "$previous" =~ ^[0-9a-f]{40}$ ]]
+  git -C source.git merge-base --is-ancestor "$previous" "$commit"
+fi
+
+release=$(mktemp -d "$project/release.XXXXXXXX")
+trap 'rm -rf -- "$release"' EXIT
+git -C source.git archive "$commit" api | tar -x -C "$release"
+
+export API_IMAGE="$images:$commit"
+docker build --label "org.opencontainers.image.source=$git_remote" \
+  --label "org.opencontainers.image.revision=$commit" \
+  --tag "$API_IMAGE" "$release/api"
+
+if [[ $(github 'commits/main' | jq -er '.sha') != "$commit" ]]; then
+  printf 'Main moved during the build. Will check again.\n'
+  exit 0
+fi
+
+compose up -d --wait --wait-timeout 120 db
+backup_base=${previous:-initial}
+if [[ ! -s pre-deploy.sql.gz || $(cat pre-deploy-base 2>/dev/null || true) != "$backup_base" ]]; then
+  compose exec -T db sh -ec '
+    export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"
+    exec mariadb-dump --user=root --single-transaction --routines --events "$MARIADB_DATABASE"
+  ' | gzip > "$release/pre-deploy.sql.gz"
+  mv "$release/pre-deploy.sql.gz" pre-deploy.sql.gz
+  printf '%s\n' "$backup_base" > "$release/pre-deploy-base"
+  mv "$release/pre-deploy-base" pre-deploy-base
+fi
+compose run --rm --no-deps migrate
+compose run --rm --no-deps seed
+
+if ! compose up -d --no-deps --no-build --wait --wait-timeout 90 api ||
+   ! curl --fail --silent --show-error --max-time 5 \
+     --output /dev/null http://127.0.0.1:18097/healthz; then
+  if [[ -n "$previous" ]]; then
+    printf 'API health check failed. Restoring the previous application image.\n' >&2
+    API_IMAGE="$images:$previous" compose up -d --no-deps --no-build \
+      --wait --wait-timeout 90 api
+  fi
+  exit 1
+fi
+
+printf '%s\n' "$commit" > "$release/current-commit"
+mv "$release/current-commit" current-commit
+printf 'Deployed %s.\n' "$commit"

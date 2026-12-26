@@ -1,0 +1,28 @@
+{
+  "cli": {
+    "version": ">= 28.5.0",
+    "appVersionSource": "remote",
+    "requireCommit": true
+  },
+  "build": {
+    "simulator": {
+      "distribution": "internal",
+      "environment": "development",
+      "ios": {
+        "simulator": true
+      }
+    },
+    "testflight": {
+      "distribution": "store",
+      "environment": "production",
+      "ios": {
+        "autoIncrement": true
+      }
+    }
+  },
+  "submit": {
+    "testflight": {
+      "ios": {}
+    }
+  }
+}

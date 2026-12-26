@@ -1,0 +1,18 @@
+[Unit]
+Description=Deploy the checked main revision of Yorimichi Ride
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+ConditionPathExists=/etc/geek-poc/runtime.env
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/geek-poc/deploy-main.sh
+TimeoutStartSec=25min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+StateDirectory=geek-poc
+StateDirectoryMode=0700
