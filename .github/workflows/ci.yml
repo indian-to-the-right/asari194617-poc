@@ -110,6 +110,8 @@ jobs:
           set -euo pipefail
           uv sync --locked
           uv run --no-sync pytest
+      - name: Verify production Compose deployment checks
+        run: bash deploy/tests/compose-preflight.sh
       - name: Build the API container
         run: docker build --tag geek-poc-api:ci ./api
       - name: Migrate, seed, and start the API container

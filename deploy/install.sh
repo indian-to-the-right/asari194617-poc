@@ -12,10 +12,11 @@ configuration=/etc/geek-poc
 state=/var/lib/geek-poc
 
 install -d -o root -g root -m 0700 "$configuration" "$state" "$state/docker"
-install -d -o root -g root -m 0755 /usr/local/lib/geek-poc
-install -o root -g root -m 0644 "$root/compose.yml" "$root/compose.production.yml" "$configuration/"
-install -o root -g root -m 0755 "$root/deploy/deploy-main.sh" /usr/local/lib/geek-poc/
-install -o root -g root -m 0644 "$root/deploy/systemd/"*.service "$root/deploy/systemd/"*.timer /etc/systemd/system/
+exec 9>"$state/.deployment.lock"
+if ! flock -n 9; then
+  printf 'Deployment in progress. Retry installation after it finishes.\n' >&2
+  exit 1
+fi
 
 runtime="$configuration/runtime.env"
 if [[ ! -e "$runtime" ]]; then
@@ -38,6 +39,14 @@ if [[ ! -e "$runtime" ]]; then
   ln -- "$runtime_tmp" "$runtime"
 fi
 
-docker compose --env-file "$runtime" --file "$configuration/compose.yml" \
-  --file "$configuration/compose.production.yml" config --quiet
+# Check the new files before replacing the working configuration.
+if ! docker compose --env-file "$runtime" --file "$root/compose.yml" \
+  --file "$root/compose.production.yml" config --quiet >/dev/null 2>&1; then
+  printf 'Check %s syntax and required variables in compose.yml and compose.production.yml.\n' "$runtime" >&2
+  exit 1
+fi
+install -d -o root -g root -m 0755 /usr/local/lib/geek-poc
+install -o root -g root -m 0644 "$root/compose.yml" "$root/compose.production.yml" "$configuration/"
+install -o root -g root -m 0755 "$root/deploy/deploy-main.sh" /usr/local/lib/geek-poc/
+install -o root -g root -m 0644 "$root/deploy/systemd/"*.service "$root/deploy/systemd/"*.timer /etc/systemd/system/
 systemctl daemon-reload
