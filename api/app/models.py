@@ -134,6 +134,7 @@ class Spot(Base):
             "category IN ('viewpoint', 'cafe', 'rest', 'onsen')", name="spot_valid_category"
         ),
         Index("ix_spots_category_region", "category", "region"),
+        Index("ix_spots_created_at_id", "created_at", "id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
