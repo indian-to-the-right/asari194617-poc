@@ -1,19 +1,12 @@
-x-invite-policy: &invite-policy
-  REQUIRE_REGISTRATION_CODE: "true"
-  REGISTRATION_CODE: ${REGISTRATION_CODE:?Set REGISTRATION_CODE in runtime.env}
-
 services:
   mailpit: !reset null
   migrate:
     build: !reset null
-    environment: *invite-policy
   seed:
     build: !reset null
-    environment: *invite-policy
   api:
     build: !reset null
     environment:
-      <<: *invite-policy
       MAIL_TRANSPORT: resend
       MAIL_FROM: ${MAIL_FROM:?Set the verified Resend sender in runtime.env}
       SMTP_HOST: !reset null

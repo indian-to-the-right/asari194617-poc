@@ -74,7 +74,6 @@ describe('the mobile API', () => {
       ...ticket,
       username: user.username,
       display_name: user.display_name,
-      registration_code: 'code',
     };
     const fetcher = mockFetch();
     fetcher
