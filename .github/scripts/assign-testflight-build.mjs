@@ -70,6 +70,26 @@ export async function checkGroup(request, appId, groupId) {
   }
 }
 
+async function checkBuildAssignment(request, relationship, buildId, deadline) {
+  let path = `${relationship}?limit=200`;
+  while (Date.now() < deadline) {
+    const response = await request(path);
+    if (response.status === 429 || response.status >= 500) return null;
+    ensureStatus(response, 'Checking the TestFlight build assignment', 200);
+    const { data, links } = await response.json();
+    if (data.some(({ type, id }) => type === 'builds' && id === buildId))
+      return true;
+    if (!links?.next) return false;
+
+    const next = new URL(links.next, ascOrigin);
+    if (next.origin !== ascOrigin || next.pathname !== relationship) {
+      throw new Error('Apple returned an unexpected build relationship page.');
+    }
+    path = `${next.pathname}${next.search}`;
+  }
+  return null;
+}
+
 export async function assignBuild(
   request,
   { appId, groupId, appVersion, buildNumber },
@@ -85,6 +105,7 @@ export async function assignBuild(
     include: 'preReleaseVersion',
   });
   const deadline = Date.now() + timeout;
+  const relationship = `/v1/betaGroups/${groupId}/relationships/builds`;
   let reportedConflict = false;
   while (Date.now() < deadline) {
     const response = await request(`/v1/builds?${buildsQuery}`);
@@ -128,34 +149,22 @@ export async function assignBuild(
             'The selected build is not marked for internal testing only.',
           );
         }
-        const linkedQuery = new URLSearchParams({
-          'filter[app]': appId,
-          'filter[id]': groupId,
-          'filter[builds]': build.id,
-          'fields[betaGroups]': 'isInternalGroup',
-        });
-        const linked = await request(`/v1/betaGroups?${linkedQuery}`);
-        if (linked.status === 429 || linked.status >= 500) {
+        const linked = await checkBuildAssignment(
+          request,
+          relationship,
+          build.id,
+          deadline,
+        );
+        if (linked === null) {
           await wait();
           continue;
         }
-        ensureStatus(linked, 'Checking the TestFlight build assignment', 200);
-        const { data: groups } = await linked.json();
-        if (
-          groups.some(
-            ({ id, attributes }) =>
-              id === groupId && attributes.isInternalGroup,
-          )
-        )
-          return;
+        if (linked) return;
 
-        const assigned = await request(
-          `/v1/betaGroups/${groupId}/relationships/builds`,
-          {
-            method: 'POST',
-            body: JSON.stringify({ data: [{ type: 'builds', id: build.id }] }),
-          },
-        );
+        const assigned = await request(relationship, {
+          method: 'POST',
+          body: JSON.stringify({ data: [{ type: 'builds', id: build.id }] }),
+        });
         if (assigned.status === 204) return;
         if (assigned.status === 409) reportedConflict = true;
         if (
