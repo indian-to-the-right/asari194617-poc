@@ -126,6 +126,38 @@ describe('map workspace', () => {
     expect(expand).toHaveBeenCalledExactlyOnceWith(point.id);
   });
 
+  it('opens and closes the drawer by dragging its pressable header', async () => {
+    await render();
+    const drawer = action('角田浜。地図の情報を開く');
+
+    async function drag(distance: number) {
+      await act(() => {
+        for (const [type, clientY] of [
+          ['mousedown', 110],
+          ['mousemove', 110 + distance / 2],
+          ['mousemove', 110 + distance],
+          ['mouseup', 110 + distance],
+        ] as const) {
+          drawer.dispatchEvent(
+            new MouseEvent(type, {
+              bubbles: true,
+              buttons: type === 'mouseup' ? 0 : 1,
+              clientX: 90,
+              clientY,
+            }),
+          );
+        }
+      });
+    }
+
+    await drag(-60);
+    expect(drawer.getAttribute('aria-expanded')).toBe('true');
+    expect(container.textContent).toContain('スポットの情報');
+    await drag(60);
+    expect(drawer.getAttribute('aria-expanded')).toBe('false');
+    expect(container.textContent).not.toContain('スポットの情報');
+  });
+
   it('requests location only from the recenter control and lets the rider stop it', async () => {
     await render();
     expect(requestLocation).not.toHaveBeenCalled();
