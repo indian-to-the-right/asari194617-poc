@@ -85,9 +85,23 @@ fi
 
 release=$(mktemp -d "$project/release.XXXXXXXX")
 trap 'rm -rf -- "$release"' EXIT
-git -C source.git archive "$commit" api | tar -x -C "$release"
+git -C source.git archive "$commit" api compose.yml compose.production.yml | tar -x -C "$release"
 
 export API_IMAGE="$images:$commit"
+for file in compose.yml compose.production.yml; do
+  if ! cmp -s "$release/$file" "$configuration/$file"; then
+    printf 'Deployment blocked for %s: reinstall %s with deploy/install.sh from that revision.\n' \
+      "$commit" "$file" >&2
+    exit 1
+  fi
+done
+# Compose diagnostics can include fragments of runtime.env. Never send them to the journal.
+if ! compose config --quiet >/dev/null 2>&1; then
+  printf 'Deployment blocked for %s: check runtime.env syntax and required variables in both Compose files.\n' \
+    "$commit" >&2
+  exit 1
+fi
+
 docker build --label "org.opencontainers.image.source=$git_remote" \
   --label "org.opencontainers.image.revision=$commit" \
   --tag "$API_IMAGE" "$release/api"
