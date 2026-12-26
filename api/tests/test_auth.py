@@ -78,6 +78,25 @@ def add_legacy_rider(session_factory, username="legacy_rider"):
         return user.id, bearer(token)
 
 
+def test_legacy_password_requests_cannot_create_sessions_or_accounts(
+    client, outbox, session_factory
+):
+    user_id, session = add_legacy_rider(session_factory)
+    old_login = {"username": "legacy_rider", "password": "old-password"}
+    old_registration = {**old_login, "username": "new_rider", "display_name": "ライダー"}
+
+    assert client.post("/v1/auth/login", json=old_login).status_code == 404
+    response = client.post("/v1/auth/register", json=old_registration)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "registration_ticket"]
+    assert old_login["password"] not in response.text
+    assert outbox == []
+    assert client.get("/v1/me", headers=session).json()["id"] == user_id
+    with session_factory() as db:
+        assert db.scalars(select(User.id)).all() == [user_id]
+        assert db.scalars(select(SessionToken.user_id)).all() == [user_id]
+
+
 def test_sign_up_then_sign_in_uses_email_and_opaque_tokens(client, outbox, session_factory):
     mail_token = request_email(client, outbox, "  RIDER@EXAMPLE.ORG  ")
     assert outbox[-1] == (EMAIL, mail_token)
@@ -108,7 +127,6 @@ def test_sign_up_then_sign_in_uses_email_and_opaque_tokens(client, outbox, sessi
     assert login.status_code == 200
     assert login.json()["user"] == account["user"]
     assert login.json()["token"] != account["token"]
-    assert client.post("/v1/auth/login", json={"username": "rider_1"}).status_code == 404
 
 
 def test_purpose_isolation_and_single_use(client, outbox):
