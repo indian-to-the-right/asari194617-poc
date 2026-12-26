@@ -1,8 +1,9 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { api, messageForError, type Spot, type SpotCategory } from '@/api';
 
+import { favoriteFor, useFavorites } from '../favorites';
 import { nextSpotCursor, type SpotCursor } from './spotPage';
 
 const PAGE_SIZE = 16;
@@ -10,6 +11,7 @@ const MAX_PAGE_SIZE = 100;
 type RequestKind = 'initial' | 'refresh' | 'more' | 'revalidate';
 
 type SearchResults = {
+  token: string | null;
   error: string | null;
   nextCursor: SpotCursor | null;
   pending: RequestKind | null;
@@ -17,6 +19,7 @@ type SearchResults = {
 };
 
 const initialResults: SearchResults = {
+  token: null,
   error: null,
   nextCursor: null,
   pending: 'initial',
@@ -31,7 +34,7 @@ export function useSpotSearch(
   const [results, setResults] = useState(initialResults);
   const active = useRef<AbortController | null>(null);
   const fetchedSize = useRef(0);
-  const savesDuringRequest = useRef(new Map<number, boolean>());
+  const { changes, toggle, beginRead } = useFavorites();
   const lastFilter = useRef<{
     query: string;
     category?: SpotCategory;
@@ -47,7 +50,7 @@ export function useSpotSearch(
       active.current?.abort();
       const controller = new AbortController();
       active.current = controller;
-      savesDuringRequest.current.clear();
+      const reconcile = beginRead();
       setResults((previous) =>
         kind === 'initial'
           ? initialResults
@@ -62,10 +65,7 @@ export function useSpotSearch(
         if (controller.signal.aborted) return;
         fetchedSize.current =
           (kind === 'more' ? fetchedSize.current : 0) + spots.length;
-        const updated = spots.map((spot) => {
-          const saved = savesDuringRequest.current.get(spot.id);
-          return saved === undefined ? spot : { ...spot, saved };
-        });
+        reconcile(spots);
         setResults((previous) => {
           const merged = new Map(
             (kind === 'more' ? previous.spots : []).map((spot) => [
@@ -73,8 +73,9 @@ export function useSpotSearch(
               spot,
             ]),
           );
-          updated.forEach((spot) => merged.set(spot.id, spot));
+          spots.forEach((spot) => merged.set(spot.id, spot));
           return {
+            token,
             error: null,
             nextCursor: nextSpotCursor(spots, limit),
             pending: null,
@@ -95,7 +96,7 @@ export function useSpotSearch(
         if (active.current === controller) active.current = null;
       }
     },
-    [query, category, token],
+    [query, category, token, beginRead],
   );
 
   useFocusEffect(
@@ -120,6 +121,15 @@ export function useSpotSearch(
     }, [request, query, category, token]),
   );
 
+  const spots = useMemo(() => {
+    if (results.token !== token) return [];
+    if (changes.size === 0) return results.spots;
+    return results.spots.map((spot) => {
+      const { saved } = favoriteFor(changes, spot);
+      return saved === spot.saved ? spot : { ...spot, saved };
+    });
+  }, [results.token, results.spots, token, changes]);
+
   return {
     ...results,
     refresh: () => {
@@ -130,15 +140,8 @@ export function useSpotSearch(
         void request('more', results.nextCursor);
       }
     },
-    setSaved: (id: number, saved: boolean, savedBy: string) => {
-      if (lastFilter.current?.token !== savedBy) return;
-      if (active.current) savesDuringRequest.current.set(id, saved);
-      setResults((previous) => ({
-        ...previous,
-        spots: previous.spots.map((spot) =>
-          spot.id === id ? { ...spot, saved } : spot,
-        ),
-      }));
-    },
+    changes,
+    toggle,
+    spots,
   };
 }
