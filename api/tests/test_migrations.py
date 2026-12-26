@@ -3,11 +3,13 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 from sqlalchemy import inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app.db import build_engine
+from app.main import create_app
 from app.models import Favorite, Post, SessionToken, Spot, User
 
 
@@ -21,6 +23,9 @@ def test_upgrade_keeps_accounts_sessions_and_content(tmp_path: Path, monkeypatch
     try:
         assert not inspect(engine).get_table_names()
         command.upgrade(config, "0001")
+        with TestClient(create_app()) as client:
+            assert client.get("/healthz").status_code == 503
+            assert client.get("/livez").status_code == 200
         with engine.begin() as connection:
             connection.execute(text("INSERT INTO seed_runs VALUES ('niigata-beta-v1')"))
             connection.execute(
@@ -58,6 +63,8 @@ def test_upgrade_keeps_accounts_sessions_and_content(tmp_path: Path, monkeypatch
 
         command.upgrade(config, "head")
         command.check(config)
+        with TestClient(create_app()) as client:
+            assert client.get("/healthz").status_code == 200
 
         with Session(engine) as session:
             rider = session.get(User, 10)
