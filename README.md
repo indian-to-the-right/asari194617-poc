@@ -4,7 +4,7 @@
 
 ## ローカルで起動する
 
-Docker Compose v2.24.4 以降、Node.js 24、npm を用意します。リポジトリのルートで FastAPI と MariaDB を起動すると、マイグレーションを適用してサンプルデータを追加します。
+Docker Compose v2.24.4 以降、Node.js 24、npm を用意します。リポジトリのルートで FastAPI と MariaDB を起動すると、マイグレーションを適用し、サンプルデータと開発用のメール受信箱を用意します。
 
 ```sh
 cp .env.example .env
@@ -12,7 +12,7 @@ docker compose up -d --build --wait
 curl -fsS http://127.0.0.1:8000/healthz
 ```
 
-次に Expo を起動します。iOS シミュレーターでは `npm run ios` を実行できます。実機からつなぐときは、開発用の `API_BIND` と `EXPO_PUBLIC_API_URL` を開発機の LAN アドレスに合わせます。
+次に Expo Web を起動します。iPhoneでの確認は確認用チャットに依頼します。
 
 ```sh
 cd mobile
@@ -21,7 +21,7 @@ npm ci
 npm run web
 ```
 
-Web は [localhost:8081](http://localhost:8081)、OpenAPI は [localhost:8000/docs](http://localhost:8000/docs) で確認できます。ローカルの初期設定では、画面から招待コードなしでアカウントを作れます。
+ブラウザーでアプリを開き、送信したログインリンクを Mailpit の受信箱で開きます。ローカルの初期設定では招待コードなしで登録できます。[アプリ](http://localhost:8081)・[Mailpit](http://127.0.0.1:8025)・[OpenAPI](http://localhost:8000/docs)
 
 ## 変更を確認する
 
@@ -41,13 +41,16 @@ npm run typecheck
 npm run test:coverage
 ```
 
-作業用のブランチと worktree を作り、`git commit -S` で GPG 署名します。PR 上で `api`、`mobile`、`mariadb` の3つが通ったことを確認してからマージします。CI は API とモバイルの対象モジュールに80%のカバレッジを要求します。マージ後は、`main` のCIが通ったコミットを本番ホストが取得して配信します。
+作業用のブランチと worktree で実装とテストを行い、`git commit -S` で GPG 署名します。iPhoneでの確認はコミットSHA、ネイティブ構成の変更点、操作手順と期待結果を添えて確認用チャットへ1件依頼します。PR 上で `api`、`mobile`、`mariadb` の3つが通ったことを確認してからマージします。CI は API とモバイルの対象モジュールに80%のカバレッジを要求します。マージ後は、`main` のCIが通ったコミットを本番ホストが取得して配信します。
 
 ## 関連ドキュメント
 
 - [機能、API、データの取り扱い](docs/product.md)
 - [コンポーネントと配色](docs/design-system.md)
 - [Google Maps を設定する](docs/maps.md)
+- [施設の実際の写真を設定する](docs/place-photos.md)
+- [メール認証を運用する](docs/auth-operations.md)
+- [iOSの関連ドメインを確認する](docs/apple-association.md)
 - [本番を運用する](docs/operations.md)
 - [DNS と TLS を管理する](docs/cloudflare.md)
 - [TestFlight に配信する](docs/testflight.md)

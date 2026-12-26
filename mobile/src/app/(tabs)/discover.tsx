@@ -1,13 +1,14 @@
 import { router } from 'expo-router';
 
-import { FeedScreen } from '@/features/feed';
+import { DiscoverScreen } from '@/features/discover';
 
-export default function FeedRoute() {
+export default function DiscoverRoute() {
   return (
-    <FeedScreen
+    <DiscoverScreen
       onOpenSpot={(id) =>
         router.push({ pathname: '/spots/[id]', params: { id: String(id) } })
       }
+      onOpenMap={() => router.navigate('/map')}
       onRequireAccount={() => router.navigate('/account')}
     />
   );

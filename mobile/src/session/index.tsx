@@ -44,7 +44,10 @@ export function useSession() {
 
   return {
     ...state,
-    signIn: model.signIn,
+    requestEmail: model.requestEmail,
+    requestEmailLink: model.requestEmailLink,
+    verifyEmail: model.verifyEmail,
+    signInWithPasskey: model.signInWithPasskey,
     register: model.register,
     signOut: model.signOut,
     deleteAccount: model.deleteAccount,

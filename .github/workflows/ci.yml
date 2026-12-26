@@ -65,6 +65,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
+      mailpit:
+        image: ghcr.io/axllent/mailpit:v1.33.1
+        ports:
+          - 1025/tcp
+          - 8025/tcp
       mariadb:
         image: mariadb:11.8
         env:
@@ -89,10 +94,18 @@ jobs:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: api/uv.lock
+      - name: Prepare databases for migration and API smoke tests
+        env:
+          DB_CONTAINER: ${{ job.services.mariadb.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$DB_CONTAINER" mariadb --user=root --password=ci-root-password \
+            --execute="CREATE DATABASE yorimichi_migration CHARACTER SET utf8mb4; GRANT ALL ON yorimichi_migration.* TO 'geek'@'%'; CREATE DATABASE geek_smoke CHARACTER SET utf8mb4; GRANT ALL ON geek_smoke.* TO 'geek'@'%';"
       - name: Run the API suite on MariaDB
         working-directory: api
         env:
           TEST_DATABASE_URL: mysql+pymysql://geek:ci-app-password@127.0.0.1:${{ job.services.mariadb.ports['3306'] }}/yorimichi_test?charset=utf8mb4
+          TEST_MIGRATION_DATABASE_URL: mysql+pymysql://geek:ci-app-password@127.0.0.1:${{ job.services.mariadb.ports['3306'] }}/yorimichi_migration?charset=utf8mb4
         run: |
           set -euo pipefail
           uv sync --locked
@@ -101,27 +114,43 @@ jobs:
         run: docker build --tag geek-poc-api:ci ./api
       - name: Migrate, seed, and start the API container
         env:
-          DB_CONTAINER: ${{ job.services.mariadb.id }}
+          SMTP_PORT: ${{ job.services.mailpit.ports['1025'] }}
           DATABASE_URL: mysql+pymysql://geek:ci-app-password@127.0.0.1:${{ job.services.mariadb.ports['3306'] }}/geek_smoke?charset=utf8mb4
         run: |
           set -euo pipefail
-          docker exec "$DB_CONTAINER" mariadb --user=root --password=ci-root-password \
-            --execute="CREATE DATABASE geek_smoke CHARACTER SET utf8mb4; GRANT ALL ON geek_smoke.* TO 'geek'@'%';"
           docker run --rm --network host --env DATABASE_URL geek-poc-api:ci alembic upgrade head
           docker run --rm --network host --env DATABASE_URL geek-poc-api:ci python -m app.seed
           docker run --rm --network host --env DATABASE_URL geek-poc-api:ci python -m app.seed
-          docker run --detach --name geek-poc-api-ci --network host --env DATABASE_URL geek-poc-api:ci
-      - name: Verify the API with seeded data
+          docker run --detach --name geek-poc-api-ci --network host --env DATABASE_URL \
+            --env MAIL_TRANSPORT=smtp --env SMTP_HOST=127.0.0.1 --env SMTP_PORT \
+            --env EMAIL_LINK_BASE_URL=http://localhost:8081 geek-poc-api:ci
+      - name: Verify email sign-in and seeded data
+        env:
+          MAILPIT_HTTP_PORT: ${{ job.services.mailpit.ports['8025'] }}
         run: |
           set -euo pipefail
           api=http://127.0.0.1:8000
+          inbox="http://127.0.0.1:$MAILPIT_HTTP_PORT"
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 --max-time 4 \
+            --output /dev/null "$inbox/api/v1/messages"
           curl -fsS --retry 15 --retry-all-errors --retry-delay 1 --max-time 4 "$api/healthz" \
             | jq -e '.status == "ok"'
           spot_id="$(curl -fsS --max-time 5 "$api/v1/spots?limit=1" | jq -er '.[0].id')"
           curl -fsS --max-time 5 "$api/v1/posts?limit=1" | jq -e 'length == 1'
-          token="$(curl -fsS --max-time 5 "$api/v1/auth/register" \
-            --json '{"username":"ci_rider","display_name":"CI Rider","password":"test-rider-only-long-password"}' \
-            | jq -er '.token')"
+          request_status="$(curl -fsS --max-time 12 "$api/v1/auth/email/request" \
+            --output /dev/null --write-out '%{http_code}' --json '{"email":"rider@example.com"}')"
+          test "$request_status" = 202
+          message_id="$(curl -fsS --max-time 5 "$inbox/api/v1/messages" \
+            | jq -er '.messages[] | select(any(.To[]; .Address == "rider@example.com")) | .ID')"
+          link_token="$(curl -fsS --max-time 5 "$inbox/view/$message_id.txt" \
+            | tr -d '\r' | sed -n 's@^http://localhost:8081/auth/verify#token=@@p')"
+          test -n "$link_token"
+          verify_body="$(jq -nc --arg token "$link_token" '{token: $token}')"
+          ticket="$(curl -fsS --max-time 5 "$api/v1/auth/email/verify" \
+            --json "$verify_body" | jq -er '.registration_ticket')"
+          signup_body="$(jq -nc --arg ticket "$ticket" \
+            '{registration_ticket: $ticket, username: "ci_rider", display_name: "CI Rider"}')"
+          token="$(curl -fsS --max-time 5 "$api/v1/auth/register" --json "$signup_body" | jq -er '.token')"
           curl -fsS --max-time 5 -X PUT -H "Authorization: Bearer $token" "$api/v1/spots/$spot_id/favorite"
           curl -fsS --max-time 5 -H "Authorization: Bearer $token" "$api/v1/spots?saved=true" \
             | jq -e --argjson spot_id "$spot_id" 'length == 1 and .[0].id == $spot_id and .[0].saved'

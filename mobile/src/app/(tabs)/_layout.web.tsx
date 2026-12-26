@@ -1,7 +1,6 @@
 import { Tabs } from 'expo-router';
 import {
   Bookmark,
-  Map,
   MessageSquare,
   Search,
   UserCircle,
@@ -27,24 +26,17 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: '探す',
-          tabBarIcon: ({ color, size }) => <Search color={color} size={size} />,
-        }}
-      />
-      <Tabs.Screen
-        name="map"
-        options={{
-          title: '地図で見る',
-          tabBarIcon: ({ color, size }) => <Map color={color} size={size} />,
-        }}
-      />
-      <Tabs.Screen
-        name="feed"
-        options={{
           title: '投稿を読む',
           tabBarIcon: ({ color, size }) => (
             <MessageSquare color={color} size={size} />
           ),
+        }}
+      />
+      <Tabs.Screen
+        name="discover"
+        options={{
+          title: '探す',
+          tabBarIcon: ({ color, size }) => <Search color={color} size={size} />,
         }}
       />
       <Tabs.Screen

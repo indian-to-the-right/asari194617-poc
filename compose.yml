@@ -12,7 +12,7 @@ x-api: &api-service
     - ALL
   security_opt:
     - no-new-privileges:true
-  environment:
+  environment: &api-environment
     DATABASE_URL: mysql+pymysql://${MARIADB_USER:-geek_poc}:${MARIADB_PASSWORD:?Set MARIADB_PASSWORD in .env}@db:3306/${MARIADB_DATABASE:-geek_poc}?charset=utf8mb4
     REGISTRATION_CODE: ${REGISTRATION_CODE:-}
     SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-336}
@@ -55,9 +55,30 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  mailpit:
+    image: ghcr.io/axllent/mailpit:v1.33.1
+    environment:
+      MP_MAX_MESSAGES: "100"
+    ports:
+      - "127.0.0.1:8025:8025"
+
   api:
     <<: *api-service
     restart: unless-stopped
+    environment:
+      <<: *api-environment
+      MAIL_TRANSPORT: smtp
+      MAIL_FROM: ${MAIL_FROM:-よりみちライド <auth@yorimichi.test>}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      EMAIL_LINK_BASE_URL: ${EMAIL_LINK_BASE_URL:-http://localhost:8081}
+      EMAIL_WEB_APP_ORIGIN: ${EMAIL_WEB_APP_ORIGIN:-http://localhost:8081}
+      MAGIC_LINK_TTL_MINUTES: ${MAGIC_LINK_TTL_MINUTES:-15}
+      APPLE_TEAM_ID: ${APPLE_TEAM_ID:-}
+      PASSKEY_RP_ID: ${PASSKEY_RP_ID:-localhost}
+      PASSKEY_ALLOWED_ORIGINS: ${PASSKEY_ALLOWED_ORIGINS:-http://localhost:8081}
+      GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
+      GOOGLE_PLACES_MONTHLY_REQUEST_LIMIT: ${GOOGLE_PLACES_MONTHLY_REQUEST_LIMIT:-40}
     ports:
       - "${API_BIND:-127.0.0.1}:${API_PORT:-8000}:8000"
     depends_on:

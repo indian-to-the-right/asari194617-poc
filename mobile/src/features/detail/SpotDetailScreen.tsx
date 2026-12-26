@@ -7,10 +7,10 @@ import {
   SquareParking,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Image, Linking, ScrollView, StyleSheet, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, View } from 'react-native';
 
 import { api, messageForError, spotCategoryNames, type Spot } from '@/api';
-import { spotPhoto } from '@/assets/spotPhotos';
+import { PlacePhoto } from '@/features/photos/PlacePhoto';
 import { useSession } from '@/session';
 import {
   Button,
@@ -45,7 +45,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  image: { width: '100%', aspectRatio: 16 / 9 },
   inlineText: { flexShrink: 1 },
   wrap: { flexWrap: 'wrap' },
   action: { flexGrow: 1, flexBasis: 144 },
@@ -100,7 +99,7 @@ function SpotDetailContent({
   onOpenMap,
   onRequireAccount,
 }: Omit<DetailProps, 'id'> & { spot: Spot; token: string | null }) {
-  const { colors, radius, spacing } = useTheme();
+  const { colors, spacing } = useTheme();
   const [saved, setSaved] = useState(spot.saved);
   const [saving, setSaving] = useState(false);
   const favoriteInFlight = useRef(false);
@@ -174,20 +173,6 @@ function SpotDetailContent({
           {favoriteError}
         </ThemedText>
       ) : null}
-      <View style={{ gap: spacing.xs }}>
-        <Image
-          accessible={false}
-          resizeMode="cover"
-          source={spotPhoto(spot.illustration)}
-          style={[
-            styles.image,
-            { backgroundColor: colors.surfaceSubtle, borderRadius: radius.lg },
-          ]}
-        />
-        <ThemedText tone="muted" variant="caption">
-          写真はイメージです。
-        </ThemedText>
-      </View>
       <View style={{ gap: spacing.sm }}>
         <ScreenHeader title={spot.name} />
         <Row style={styles.wrap}>
@@ -224,6 +209,7 @@ function SpotDetailContent({
           Google マップを開けませんでした。もう一度お試しください。
         </ThemedText>
       ) : null}
+      <PlacePhoto spot={spot} variant="detail" />
       <Card>
         <Row>
           <SquareParking color={colors.primary} size={20} />

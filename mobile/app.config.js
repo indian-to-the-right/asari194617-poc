@@ -1,6 +1,14 @@
 const iosGoogleMapsApiKey = process.env.GOOGLE_MAPS_IOS_API_KEY;
 const androidGoogleMapsApiKey = process.env.GOOGLE_MAPS_ANDROID_API_KEY;
 const easProjectId = process.env.EXPO_PROJECT_ID;
+const associatedDomain =
+  process.env.EXPO_ASSOCIATED_DOMAIN ?? 'api.geek-poc.asari194617.com';
+
+if (!/^[a-z0-9]+(?:[.-][a-z0-9]+)+$/i.test(associatedDomain)) {
+  throw new Error(
+    'EXPO_ASSOCIATED_DOMAIN must be a host name without a scheme or path.',
+  );
+}
 
 module.exports = {
   name: 'よりみちライド',
@@ -14,6 +22,10 @@ module.exports = {
   ios: {
     bundleIdentifier: 'com.asari194617.geekpoc',
     supportsTablet: true,
+    associatedDomains: [
+      `applinks:${associatedDomain}`,
+      `webcredentials:${associatedDomain}`,
+    ],
     config: { usesNonExemptEncryption: false },
   },
   android: {

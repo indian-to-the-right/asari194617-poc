@@ -1,13 +1,14 @@
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.auth import issue_session
 from app.config import Settings
 from app.main import create_app
-from app.models import Base
+from app.models import Base, User
 
 
 @pytest.fixture
@@ -18,6 +19,7 @@ def client() -> Iterator[TestClient]:
         registration_code=None,
         google_maps_api_key=None,
         google_maps_url_signing_secret=None,
+        google_places_api_key=None,
         cors_origins=[],
     )
     application = create_app(settings)
@@ -39,14 +41,26 @@ def session_factory(client: TestClient) -> sessionmaker[Session]:
 
 
 @pytest.fixture
-def auth_header(client: TestClient) -> dict[str, str]:
-    result = client.post(
-        "/v1/auth/register",
-        json={
-            "username": "test_rider",
-            "display_name": "テストライダー",
-            "password": "test-rider-strong-password",
-        },
-    )
-    assert result.status_code == 201, result.text
-    return {"Authorization": f"Bearer {result.json()['token']}"}
+def create_test_user(session_factory: sessionmaker[Session]) -> Callable[..., dict[str, str]]:
+    def create(
+        username: str = "test_rider",
+        display_name: str = "テストライダー",
+        email: str | None = None,
+    ) -> dict[str, str]:
+        with session_factory.begin() as db:
+            user = User(
+                username=username,
+                display_name=display_name,
+                email=email or f"{username}@example.com",
+            )
+            db.add(user)
+            db.flush()
+            token = issue_session(db, user.id, 336)
+        return {"Authorization": f"Bearer {token}"}
+
+    return create
+
+
+@pytest.fixture
+def auth_header(create_test_user: Callable[..., dict[str, str]]) -> dict[str, str]:
+    return create_test_user()

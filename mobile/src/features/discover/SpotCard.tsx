@@ -5,10 +5,10 @@ import {
   SquareParking,
 } from 'lucide-react-native';
 import { useState } from 'react';
-import { Image, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { spotCategoryNames, type Spot } from '@/api';
-import { spotPhoto } from '@/assets/spotPhotos';
+import { PlacePhoto } from '@/features/photos/PlacePhoto';
 import { Card, IconButton, Row, ThemedText, useTheme } from '@/ui';
 
 type SpotCardProps = {
@@ -18,6 +18,7 @@ type SpotCardProps = {
   saveBusy?: boolean;
   saveError?: string;
   featured?: boolean;
+  loadPhoto?: boolean;
 };
 
 export function SpotCard({
@@ -27,48 +28,14 @@ export function SpotCard({
   saveBusy,
   saveError,
   featured = false,
+  loadPhoto = false,
 }: SpotCardProps) {
-  const { colors, radius, spacing } = useTheme();
+  const { colors, spacing } = useTheme();
   const [focused, setFocused] = useState(false);
-  const image = (
-    <View
-      style={
-        featured
-          ? styles.featuredImage
-          : [styles.thumbnail, { borderRadius: radius.sm }]
-      }
-    >
-      <Image
-        accessible={false}
-        resizeMode="cover"
-        source={spotPhoto(spot.illustration)}
-        style={[styles.image, { backgroundColor: colors.surfaceSubtle }]}
-      />
-      {featured ? (
-        <ThemedText
-          variant="caption"
-          style={[
-            styles.imageLabel,
-            {
-              backgroundColor: colors.surface,
-              borderRadius: radius.sm,
-              bottom: spacing.sm,
-              paddingHorizontal: spacing.sm,
-              right: spacing.sm,
-            },
-          ]}
-        >
-          画像はイメージです
-        </ThemedText>
-      ) : null}
-    </View>
-  );
 
   return (
     <Card style={{ gap: 0, padding: 0, overflow: 'hidden' }}>
-      <Row
-        style={[featured ? styles.featuredRow : styles.compactRow, { gap: 0 }]}
-      >
+      <Row style={styles.cardRow}>
         <Pressable
           accessibilityHint="場所の詳しい情報を表示します"
           accessibilityLabel={`${spot.name}、${spot.region}、${spotCategoryNames[spot.category]}`}
@@ -77,94 +44,69 @@ export function SpotCard({
           onFocus={() => setFocused(true)}
           onPress={onOpen}
           style={({ pressed }) => [
-            featured ? styles.featuredContent : styles.compactContent,
+            styles.content,
             (focused || pressed) && { backgroundColor: colors.primarySubtle },
           ]}
         >
-          {featured ? image : null}
-          <Row
-            style={{
-              alignItems: 'center',
-              flex: 1,
-              gap: spacing.md,
-              padding: spacing.md,
-            }}
-          >
-            {featured ? null : image}
-            <View style={{ flex: 1, gap: spacing.xs }}>
-              {featured ? (
+          <View style={{ flex: 1, gap: spacing.xs, padding: spacing.md }}>
+            {featured ? (
+              <ThemedText variant="caption" tone="primary">
+                {spotCategoryNames[spot.category]}
+              </ThemedText>
+            ) : null}
+            <ThemedText variant={featured ? 'heading' : 'subheading'}>
+              {spot.name}
+            </ThemedText>
+            <Row style={{ gap: spacing.xs, alignItems: 'flex-start' }}>
+              <MapPin
+                aria-hidden
+                color={colors.mutedText}
+                size={14}
+                style={styles.metadataIcon}
+              />
+              <ThemedText variant="small" tone="muted" style={styles.metadata}>
+                {spot.region}
+              </ThemedText>
+              {featured ? null : (
                 <ThemedText variant="caption" tone="primary">
                   {spotCategoryNames[spot.category]}
                 </ThemedText>
-              ) : null}
-              <ThemedText variant={featured ? 'heading' : 'subheading'}>
-                {spot.name}
+              )}
+            </Row>
+            {featured ? (
+              <ThemedText variant="small" numberOfLines={2}>
+                {spot.description}
               </ThemedText>
+            ) : null}
+            {featured && spot.parking ? (
               <Row style={{ gap: spacing.xs, alignItems: 'flex-start' }}>
-                <MapPin
+                <SquareParking
                   aria-hidden
                   color={colors.mutedText}
                   size={14}
                   style={styles.metadataIcon}
                 />
                 <ThemedText
-                  variant="small"
+                  variant="caption"
                   tone="muted"
                   style={styles.metadata}
                 >
-                  {spot.region}
-                </ThemedText>
-                {featured ? null : (
-                  <ThemedText variant="caption" tone="primary">
-                    {spotCategoryNames[spot.category]}
-                  </ThemedText>
-                )}
-              </Row>
-              {featured ? (
-                <ThemedText variant="small" numberOfLines={2}>
-                  {spot.description}
-                </ThemedText>
-              ) : null}
-              {featured && spot.parking ? (
-                <Row style={{ gap: spacing.xs, alignItems: 'flex-start' }}>
-                  <SquareParking
-                    aria-hidden
-                    color={colors.mutedText}
-                    size={14}
-                    style={styles.metadataIcon}
-                  />
-                  <ThemedText
-                    variant="caption"
-                    tone="muted"
-                    style={styles.metadata}
-                  >
-                    {spot.parking}
-                  </ThemedText>
-                </Row>
-              ) : null}
-              <Row style={{ gap: spacing.xs }}>
-                <MessageCircle aria-hidden color={colors.mutedText} size={14} />
-                <ThemedText variant="caption" tone="muted">
-                  {spot.post_count > 0
-                    ? `投稿が${spot.post_count}件あります`
-                    : '投稿はまだありません'}
+                  {spot.parking}
                 </ThemedText>
               </Row>
-            </View>
-          </Row>
+            ) : null}
+            <Row style={{ gap: spacing.xs }}>
+              <MessageCircle aria-hidden color={colors.mutedText} size={14} />
+              <ThemedText variant="caption" tone="muted">
+                {spot.post_count > 0
+                  ? `投稿が${spot.post_count}件あります`
+                  : '投稿はまだありません'}
+              </ThemedText>
+            </Row>
+          </View>
         </Pressable>
         {onToggleSaved ? (
-          <View
-            style={[
-              featured ? styles.featuredSave : styles.compactSave,
-              { marginRight: spacing.sm },
-              featured && {
-                top: spacing.sm,
-                backgroundColor: colors.surface,
-                borderRadius: radius.pill,
-              },
-            ]}
-          >
+          <View style={[styles.save, { marginRight: spacing.sm }]}>
             <IconButton
               label={
                 spot.saved
@@ -186,6 +128,9 @@ export function SpotCard({
           </View>
         ) : null}
       </Row>
+      {loadPhoto && spot.has_photo ? (
+        <PlacePhoto spot={spot} variant={featured ? 'featured' : 'compact'} />
+      ) : null}
       {saveError ? (
         <ThemedText
           accessibilityRole="alert"
@@ -201,16 +146,9 @@ export function SpotCard({
 }
 
 const styles = StyleSheet.create({
-  featuredContent: { width: '100%' },
-  featuredRow: { alignItems: 'stretch', flexDirection: 'column' },
-  featuredImage: { aspectRatio: 2.05, overflow: 'hidden' },
-  featuredSave: { position: 'absolute', right: 0 },
-  compactContent: { flex: 1 },
-  compactRow: { alignItems: 'stretch' },
-  compactSave: { justifyContent: 'center' },
-  thumbnail: { width: 68, height: 68, overflow: 'hidden' },
-  image: { width: '100%', height: '100%' },
-  imageLabel: { position: 'absolute' },
+  content: { flex: 1 },
+  cardRow: { alignItems: 'stretch', gap: 0 },
+  save: { justifyContent: 'center' },
   metadata: { flexShrink: 1 },
   metadataIcon: { marginTop: 3 },
 });

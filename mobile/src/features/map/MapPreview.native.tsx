@@ -8,9 +8,8 @@ import MapView, {
   type Region,
 } from 'react-native-maps';
 
-import type { Spot } from '../../api';
 import { Card, GlassSurface, IconButton, State, useTheme } from '../../ui';
-import type { MapPreviewProps } from './types';
+import type { MapPoint, MapPreviewProps } from './types';
 
 function nativeMapsConfigured() {
   const config = Constants.expoConfig?.extra;
@@ -23,7 +22,7 @@ function nativeMapsConfigured() {
   return enabled === true;
 }
 
-function spotRegion(spot: Spot): Region {
+function spotRegion(spot: MapPoint): Region {
   return {
     latitude: spot.latitude,
     longitude: spot.longitude,
@@ -32,7 +31,7 @@ function spotRegion(spot: Spot): Region {
   };
 }
 
-function overviewRegion(spots: Spot[]): Region {
+function overviewRegion(spots: MapPoint[]): Region {
   const latitudes = spots.map((spot) => spot.latitude);
   const longitudes = spots.map((spot) => spot.longitude);
   const north = Math.max(...latitudes);
@@ -51,12 +50,14 @@ function overviewRegion(spots: Spot[]): Region {
 export function MapPreview(props: MapPreviewProps) {
   if (!nativeMapsConfigured()) {
     return (
-      <Card style={styles.notice}>
-        <State
-          title="この環境では地図を表示できません"
-          message="一覧からスポットを選べます。"
-        />
-      </Card>
+      props.fallback ?? (
+        <Card style={styles.notice}>
+          <State
+            title="この環境では地図を表示できません"
+            message="一覧からスポットを選べます。"
+          />
+        </Card>
+      )
     );
   }
 
@@ -140,8 +141,8 @@ function NativeMap({
           <Marker
             key={spot.id}
             coordinate={{ latitude: spot.latitude, longitude: spot.longitude }}
-            title={spot.name}
-            accessibilityLabel={spot.name}
+            title={spot.markerLabel ?? spot.name}
+            accessibilityLabel={spot.markerLabel ?? spot.name}
             onPress={() => onSelect(spot.id)}
             pinColor={spot.id === selectedSpot.id ? colors.primary : '#B93F28'}
             zIndex={spot.id === selectedSpot.id ? 1 : 0}

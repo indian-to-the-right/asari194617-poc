@@ -1,16 +1,17 @@
 import {
+  type AccountPublic,
+  ApiError,
   type AuthSession,
   type createApi,
-  type Credentials,
   isUnauthorized,
   messageForError,
   type Registration,
-  type User,
+  type RegistrationTicket,
 } from '../api';
 
 interface SessionState {
   status: 'loading' | 'ready';
-  user: User | null;
+  user: AccountPublic | null;
   token: string | null;
   restoreError: string | null;
 }
@@ -23,7 +24,13 @@ interface SessionStorage {
 
 type SessionApi = Pick<
   ReturnType<typeof createApi>,
-  'login' | 'register' | 'logout' | 'getMe' | 'deleteMe'
+  | 'requestEmail'
+  | 'requestEmailLink'
+  | 'verifyEmail'
+  | 'register'
+  | 'logout'
+  | 'getMe'
+  | 'deleteMe'
 >;
 
 interface Restore {
@@ -133,35 +140,75 @@ export function createSessionModel(
     restoring?.controller.abort();
   }
 
-  async function runAction(action: () => Promise<void>) {
+  async function runAction<T>(
+    action: () => Promise<T>,
+    interruptRestore = true,
+  ) {
     if (actionPending) {
       throw new Error('A session action is in progress.');
     }
 
     actionPending = true;
     try {
-      cancelRestore();
+      if (interruptRestore) {
+        cancelRestore();
+      }
       await restoring?.done;
       if (state.status === 'loading') {
         complete(null);
       }
-      await action();
+      return await action();
     } finally {
       actionPending = false;
     }
   }
 
+  async function persistSession(session: AuthSession) {
+    try {
+      await storage.writeToken(session.token);
+    } catch (error) {
+      void client.logout(session.token).catch(() => {});
+      throw error;
+    }
+    complete(session);
+  }
+
   function startSession(authenticate: () => Promise<AuthSession>) {
     return runAction(async () => {
-      const session = await authenticate();
+      await persistSession(await authenticate());
+    });
+  }
+
+  function requestEmailLink(email: string) {
+    if (!state.token) {
+      return Promise.reject(new ApiError('http', 401));
+    }
+    return client.requestEmailLink(email, state.token);
+  }
+
+  function verifyEmail(token: string): Promise<RegistrationTicket | null> {
+    if (state.status === 'loading') {
+      // A deep-link effect may run before the provider's initial restore effect.
+      void retry();
+    }
+    // An invalid link or a registration ticket must not discard a stored session.
+    return runAction(async () => {
+      const sessionToken = state.token;
+      let verification;
       try {
-        await storage.writeToken(session.token);
+        verification = await client.verifyEmail(token, sessionToken);
       } catch (error) {
-        void client.logout(session.token).catch(() => {});
+        if (sessionToken && isUnauthorized(error)) {
+          await clearStoredSession();
+        }
         throw error;
       }
-      complete(session);
-    });
+      if ('registration_ticket' in verification) {
+        return verification;
+      }
+      await persistSession(verification);
+      return null;
+    }, false);
   }
 
   function signOut() {
@@ -212,7 +259,10 @@ export function createSessionModel(
     },
     cancelRestore,
     invalidate,
-    signIn: (input: Credentials) => startSession(() => client.login(input)),
+    requestEmail: (email: string) => client.requestEmail(email),
+    requestEmailLink,
+    verifyEmail,
+    signInWithPasskey: startSession,
     register: (input: Registration) =>
       startSession(() => client.register(input)),
     signOut,

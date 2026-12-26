@@ -2,31 +2,41 @@
 
 ## アプリを試す
 
-- スポット名や地名で探し、景色、カフェ、休憩、温泉で絞り込みます。詳細では駐車に関する案内と、そのスポットの投稿を読めます。
-- 地図からスポットを選べます。iOS と Android は Google Maps SDK を使います。地図を表示できない場合にも、一覧と外部の経路検索を使えます。
-- ログインすると、スポットを保存し、投稿を書き、いいねや通報ができます。自分の投稿は削除できます。
-- システムのライト／ダーク設定に従います。対応する iOS ではタブバーと一部の操作面に Liquid Glass を使います。
+- 初めて開くと、よく使うルートの登録とアカウント作成を案内します。どちらも後から設定できます。次回からはタイムラインを開きます。
+- タイムラインの上で投稿一覧と投稿地図を切り替えます。一覧の先頭で下に引くと新着を取得し、下に読み進めると以前の投稿を取得します。
+- 寄り道先を地名やスポット名で探し、景色、カフェ、休憩、温泉で絞り込みます。検索欄を開くと端末に保存した履歴と、新潟の候補から集計した検索語が表示されます。
+- スポットでは駐車の案内、その場所の投稿、取得できる場合に限りGoogle Mapsが提供する写真を確認できます。写真は全体を見られるよう枠の中に収め、提供元情報を表示します。
+- よく使うルートは出発地と目的地を指定して保存できます。保存したルートはホームまたはアカウント画面から開けます。
+- メールのリンクでアカウントを作成し、ログインできます。確認済みのメールを持つ利用者は、対応するiPhoneでパスキーを追加できます。ログイン後はスポットの保存、投稿、いいね、通報ができます。
+- 端末のライト・ダーク設定に従います。対応するiOSでは、タブバーと一部の操作面にLiquid Glassを使います。
 
-サウナイキタイが提供する場所検索と利用者の体験投稿を参考に、寄り道先の情報とライダーの投稿をつなぎました。 [サウナイキタイのホーム画面について](https://sauna-ikitai.com/news/app-home-renewal-2025)
+サウナイキタイの公開画面を確認し、投稿から場所の詳細へ移る動線と、場所の情報・関連投稿を読める構成を参考にしています。検索履歴については公式アプリの説明も参照しました。[サウナイキタイ](https://sauna-ikitai.com/)・[サ活一覧](https://sauna-ikitai.com/posts/)・[検索履歴の更新案内](https://sauna-ikitai.com/news/app-update-search-history)
 
-## API とデータの流れ
+## APIとデータの流れ
 
-Expo アプリが HTTPS で FastAPI の `/v1` にアクセスし、FastAPI が SQLAlchemy 経由で MariaDB を読み書きします。Alembic がスキーマ変更を適用し、MariaDB のデータは Docker の永続ボリュームに保存します。
+ExpoアプリがFastAPIにアクセスし、FastAPIがSQLAlchemy経由でMariaDBを読み書きします。Alembicがスキーマを管理します。
 
 | 操作 | API |
 | --- | --- |
-| 認証と退会 | `POST /v1/auth/register`、`POST /v1/auth/login`、`POST /v1/auth/logout`、`GET /v1/me`、`DELETE /v1/me` |
-| スポットの検索と詳細 | `GET /v1/spots`、`GET /v1/spots/{id}` |
-| 保存と解除 | `PUT /v1/spots/{id}/favorite`、`DELETE /v1/spots/{id}/favorite` |
-| 投稿と削除 | `GET /v1/posts`、`POST /v1/posts`、`DELETE /v1/posts/{id}` |
-| いいねと通報 | `PUT /v1/posts/{id}/like`、`DELETE /v1/posts/{id}/like`、`POST /v1/posts/{id}/report` |
-| Web の地図画像 URL | `GET /v1/maps/static` |
-| ヘルスチェック | `GET /livez`、`GET /healthz` |
+| メール認証と登録 | `POST /v1/auth/email/request`、`POST /v1/auth/email/verify`、`POST /v1/auth/register` |
+| 既存アカウントにメールを連携する | `POST /v1/auth/email/link` |
+| iOSでパスキーを登録・利用する | `/v1/auth/passkeys` 配下 |
+| セッションとアカウントを管理する | `POST /v1/auth/logout`、`GET /v1/me`、`DELETE /v1/me` |
+| スポットを探す | `GET /v1/spots`、`GET /v1/spots/{id}` |
+| 検索語を確認する | `GET /v1/spots/search-suggestions`、`POST /v1/spots/search-events` |
+| 施設の写真を取得する | `GET /v1/spot-photos/{id}` |
+| スポットを保存・解除する | `PUT /v1/spots/{id}/favorite`、`DELETE /v1/spots/{id}/favorite` |
+| 投稿を表示・管理する | `GET /v1/posts`、`POST /v1/posts`、`DELETE /v1/posts/{id}` |
+| いいねと通報を扱う | `PUT /v1/posts/{id}/like`、`DELETE /v1/posts/{id}/like`、`POST /v1/posts/{id}/report` |
 
-登録時にユーザー名、表示名、パスワードを受け付けます。本番の登録には招待コードを使い、スポットと投稿はログインせずに読めます。位置情報の権限は要求しません。ログイン中のトークンは iOS と Android では OS の安全なストレージ、Web では開いているページのメモリに保持します。退会時はアカウント、セッション、作成した投稿、保存、いいね、通報を削除します。
+アカウントのメールアドレスは公開しません。投稿とスポットはログインせずに読めます。地図には投稿者が選んだ公開スポットだけを載せ、端末の位置情報は要求しません。ログイン用トークンはiOSとAndroidではOSの安全なストレージ、Webでは開いたページのメモリに保持します。退会すると、アカウント、セッション、パスキー、作成した投稿、保存、いいね、通報を削除します。
+
+移行は既存の投稿、保存、セッションを保持します。メール未連携の既存アカウントでは、ログイン済みのiPhoneでメールを連携します。既存セッションも確認済みメールもないアカウントは、自動で本人を確認できないため運用者が別途確認します。
+
+ルートと検索履歴は端末に保存します。ルートの出発地と目的地は、Google Mapsで経路を開く際にだけGoogleへ渡します。検索回数は用意済みの候補と一致する語だけを集計します。
 
 ## デモデータを確認する
 
-初回のデプロイで新潟県のスポット5件とサンプル投稿6件を作ります。スポット名と地図のピンは実在の場所を案内します。カテゴリ写真には生成した参考画像を使います。最新の営業情報と二輪車で利用できる駐車場所は、現地または施設の案内をご確認ください。
+新潟県の寄り道スポット5件、サンプル投稿6件、検索候補7件を追加します。スポット名と地図のピンは実在の場所を案内します。写真を取得するには、そのスポットに確認済みのGoogle Place IDを設定します。最新の営業情報と二輪車の駐車場所は現地の案内をご確認ください。
 
 参照先は、[角田浜](https://www.nvcb.or.jp/spot/detail_1223.html)、[道の駅 SORAIRO 国上](https://niigata-kankou.or.jp/spot/detail_9931.html)、[ツバメコーヒー](https://tsubame-kankou.jp/eat/)、[じょんのび館](https://www.nvcb.or.jp/spot/detail_10147.html)、[八方台いこいの森](https://www.city.nagaoka.niigata.jp/shisetsu/sports/happoudai.html)です。

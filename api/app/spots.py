@@ -1,23 +1,30 @@
 from datetime import UTC, datetime
 from typing import Annotated, Literal
+from unicodedata import normalize
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
-from pydantic import AwareDatetime, BaseModel, ConfigDict, field_validator
-from sqlalchemy import ColumnElement, Select, delete, func, literal, or_, select
-from sqlalchemy.dialects.mysql import insert as insert_mysql
-from sqlalchemy.dialects.sqlite import insert as insert_sqlite
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import ColumnElement, Select, delete, func, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from .auth import current_user, optional_user, unauthorized
-from .db import Database
-from .models import Favorite, Post, Spot, User
+from .config import Settings, get_settings
+from .db import Database, insert_if_absent
+from .models import Favorite, Post, SearchTerm, Spot, User
 
 router = APIRouter(tags=["spots"])
 
 SpotCategory = Literal["viewpoint", "cafe", "rest", "onsen"]
+category_terms: dict[str, SpotCategory] = {
+    "景色": "viewpoint",
+    "カフェ": "cafe",
+    "休憩": "rest",
+    "温泉": "onsen",
+}
 Viewer = Annotated[User | None, Depends(optional_user)]
 SignedInUser = Annotated[User, Depends(current_user)]
 SpotId = Annotated[int, Path(gt=0, le=2_147_483_647)]
+SpotSettings = Annotated[Settings, Depends(get_settings)]
 
 
 class SpotPublic(BaseModel):
@@ -33,6 +40,7 @@ class SpotPublic(BaseModel):
     parking: str | None
     illustration: str | None
     created_at: AwareDatetime
+    has_photo: bool = False
     saved: bool = False
     post_count: int = 0
 
@@ -42,6 +50,18 @@ class SpotPublic(BaseModel):
         if value.tzinfo is None:
             return value.replace(tzinfo=UTC)
         return value
+
+
+class SearchSuggestions(BaseModel):
+    popular: list[str]
+
+
+class SearchEvent(BaseModel):
+    query: str = Field(min_length=1, max_length=120)
+
+
+def normalize_search(value: str) -> str:
+    return " ".join(normalize("NFKC", value).casefold().split())
 
 
 def spot_statement(
@@ -58,8 +78,9 @@ def spot_statement(
     return select(Spot, saved, post_count), saved
 
 
-def spot_response(spot: Spot, saved: bool, post_count: int) -> SpotPublic:
+def spot_response(spot: Spot, saved: bool, post_count: int, settings: Settings) -> SpotPublic:
     item = SpotPublic.model_validate(spot)
+    item.has_photo = bool(spot.google_place_id and settings.google_places_configured)
     item.saved = saved
     item.post_count = post_count
     return item
@@ -69,6 +90,7 @@ def spot_response(spot: Spot, saved: bool, post_count: int) -> SpotPublic:
 def list_spots(
     db: Database,
     viewer: Viewer,
+    settings: SpotSettings,
     q: Annotated[str | None, Query(max_length=120)] = None,
     category: SpotCategory | None = None,
     region: Annotated[str | None, Query(max_length=100)] = None,
@@ -86,27 +108,53 @@ def list_spots(
     if region and (clean_region := region.strip()):
         statement = statement.where(Spot.region == clean_region)
     if q and (keyword := q.strip()):
-        statement = statement.where(
-            or_(
-                Spot.name.icontains(keyword, autoescape=True),
-                Spot.description.icontains(keyword, autoescape=True),
-                Spot.region.icontains(keyword, autoescape=True),
-            )
-        )
+        matches = [
+            Spot.name.icontains(keyword, autoescape=True),
+            Spot.description.icontains(keyword, autoescape=True),
+            Spot.region.icontains(keyword, autoescape=True),
+        ]
+        if matched_category := category_terms.get(normalize_search(keyword)):
+            matches.append(Spot.category == matched_category)
+        statement = statement.where(or_(*matches))
     statement = statement.order_by(Spot.created_at.desc(), Spot.id.desc())
     return [
-        spot_response(spot, is_saved, post_count)
+        spot_response(spot, is_saved, post_count, settings)
         for spot, is_saved, post_count in db.execute(statement.offset(offset).limit(limit))
     ]
 
 
+@router.get("/spots/search-suggestions")
+def search_suggestions(db: Database) -> SearchSuggestions:
+    statement = select(SearchTerm.term).order_by(SearchTerm.count.desc(), SearchTerm.id).limit(8)
+    return SearchSuggestions(popular=list(db.scalars(statement)))
+
+
+@router.post("/spots/search-events", status_code=204)
+def record_search_event(event: SearchEvent, db: Database) -> Response:
+    query = normalize_search(event.query)
+    if query:
+        # Compare in memory so unapproved user input never becomes a SQL parameter.
+        terms = db.execute(select(SearchTerm.id, SearchTerm.term)).all()
+        term_id = next(
+            (term_id for term_id, term in terms if normalize_search(term) == query), None
+        )
+        if term_id is not None:
+            db.execute(
+                update(SearchTerm)
+                .where(SearchTerm.id == term_id)
+                .values(count=SearchTerm.count + 1)
+            )
+            db.commit()
+    return Response(status_code=204)
+
+
 @router.get("/spots/{spot_id}", response_model=SpotPublic)
-def read_spot(spot_id: SpotId, db: Database, viewer: Viewer) -> SpotPublic:
+def read_spot(spot_id: SpotId, db: Database, viewer: Viewer, settings: SpotSettings) -> SpotPublic:
     statement, _ = spot_statement(viewer)
     record = db.execute(statement.where(Spot.id == spot_id)).one_or_none()
     if record is None:
         raise HTTPException(status_code=404, detail="Spot not found")
-    return spot_response(*record)
+    return spot_response(*record, settings=settings)
 
 
 def require_spot(spot_id: int, db: Session) -> None:
@@ -117,15 +165,9 @@ def require_spot(spot_id: int, db: Session) -> None:
 @router.put("/spots/{spot_id}/favorite", status_code=204)
 def save_spot(spot_id: SpotId, db: Database, user: SignedInUser) -> Response:
     require_spot(spot_id, db)
-    identity = {"user_id": user.id, "spot_id": spot_id}
-
-    if db.get_bind().dialect.name == "sqlite":
-        statement = insert_sqlite(Favorite).values(**identity).on_conflict_do_nothing()
-    else:
-        statement = (
-            insert_mysql(Favorite).values(**identity).on_duplicate_key_update(spot_id=spot_id)
-        )
-    db.execute(statement)
+    insert_if_absent(
+        db, Favorite, values={"user_id": user.id, "spot_id": spot_id}, key_column="spot_id"
+    )
     db.commit()
     return Response(status_code=204)
 

@@ -1,131 +1,325 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
-from pwdlib.hashers.argon2 import Argon2Hasher
-from sqlalchemy import select
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
 
-from app.models import SessionToken, User, utcnow
+from app import auth
+from app.main import create_app
+from app.models import AuthLink, AuthRateLimit, Base, SessionToken, User, utcnow
+
+EMAIL = "rider@example.org"
 
 
-def login_input(username="rider_1"):
-    return {"username": username, "password": "roadside-coffee"}
+@pytest.fixture
+def outbox(monkeypatch):
+    messages = []
+
+    def capture(_settings, email, token):
+        messages.append((email, token))
+
+    monkeypatch.setattr(auth, "send_sign_in_link", capture)
+    return messages
 
 
-def register_input(username="rider_1"):
-    return {**login_input(username), "display_name": "  テストライダー  "}
+@pytest.fixture
+def concurrent_client(client, tmp_path):
+    if client.app.state.engine.dialect.name != "sqlite":
+        yield client
+        return
+
+    settings = client.app.state.settings.model_copy(
+        update={"database_url": f"sqlite:///{tmp_path / 'auth_race.db'}"}
+    )
+    application = create_app(settings)
+    Base.metadata.create_all(application.state.engine)
+    with TestClient(application) as threaded_client:
+        yield threaded_client
 
 
 def bearer(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_register_normalizes_identity_and_creates_session(client, session_factory):
-    result = client.post("/v1/auth/register", json=register_input("  Rider_1  "))
-    assert result.status_code == 201
+def request_email(client, outbox, email=EMAIL):
+    response = client.post("/v1/auth/email/request", json={"email": email})
+    assert response.status_code == 202
+    assert not response.content
+    return outbox[-1][1]
 
-    data = result.json()
-    assert data["user"] == {
-        "id": data["user"]["id"],
+
+def verify(client, token, headers=None):
+    return client.post("/v1/auth/email/verify", json={"token": token}, headers=headers)
+
+
+def ticket_for(client, outbox, email=EMAIL):
+    result = verify(client, request_email(client, outbox, email))
+    assert result.status_code == 200
+    return result.json()["registration_ticket"]
+
+
+def register(client, ticket, **changes):
+    data = {
+        "registration_ticket": ticket,
+        "username": "  Rider_1  ",
+        "display_name": "  テストライダー  ",
+    }
+    return client.post("/v1/auth/register", json={**data, **changes})
+
+
+def add_legacy_rider(session_factory, username="legacy_rider"):
+    with session_factory() as db:
+        user = User(username=username, display_name="既存ライダー")
+        db.add(user)
+        db.flush()
+        token = auth.issue_session(db, user.id, 72)
+        db.commit()
+        return user.id, bearer(token)
+
+
+def test_sign_up_then_sign_in_uses_email_and_opaque_tokens(client, outbox, session_factory):
+    mail_token = request_email(client, outbox, "  RIDER@EXAMPLE.ORG  ")
+    assert outbox[-1] == (EMAIL, mail_token)
+    with session_factory() as db:
+        row = db.scalar(select(AuthLink))
+        assert row.token_digest == auth.token_digest(mail_token)
+        assert row.token_digest != mail_token
+
+    ticket = verify(client, mail_token).json()["registration_ticket"]
+    data = register(client, ticket)
+    assert data.status_code == 201
+    account = data.json()
+    assert account["user"] == {
+        "id": account["user"]["id"],
         "username": "rider_1",
         "display_name": "テストライダー",
+        "has_email": True,
     }
-    assert client.get("/v1/me", headers=bearer(data["token"])).json() == data["user"]
+    assert client.get("/v1/me", headers=bearer(account["token"])).json() == account["user"]
     with session_factory() as db:
-        user = db.get(User, data["user"]["id"])
-        assert user.password_hash.startswith("$argon2id$")
-        assert user.password_hash != register_input()["password"]
-        session = db.scalar(select(SessionToken).where(SessionToken.user_id == user.id))
-        assert session.token_hash != data["token"]
-        assert len(session.token_hash) == 64
+        user = db.get(User, account["user"]["id"])
+        assert user.email == EMAIL
+        stored = db.scalar(select(SessionToken).where(SessionToken.user_id == user.id))
+        assert stored.token_hash == auth.token_digest(account["token"])
+
+    second_mail_token = request_email(client, outbox)
+    login = verify(client, second_mail_token, headers=bearer("stale-session"))
+    assert login.status_code == 200
+    assert login.json()["user"] == account["user"]
+    assert login.json()["token"] != account["token"]
+    assert client.post("/v1/auth/login", json={"username": "rider_1"}).status_code == 404
 
 
-def test_register_rejects_duplicate_username(client):
-    assert client.post("/v1/auth/register", json=register_input()).status_code == 201
-    assert client.post("/v1/auth/register", json=register_input("RIDER_1")).status_code == 409
+def test_purpose_isolation_and_single_use(client, outbox):
+    mail_token = request_email(client, outbox)
+    assert register(client, mail_token).status_code == 400
+    result = verify(client, mail_token)
+    assert result.status_code == 200
+    ticket = result.json()["registration_ticket"]
+    assert verify(client, ticket).status_code == 400
+    assert verify(client, mail_token).status_code == 400
+    assert register(client, ticket).status_code == 201
+    assert register(client, ticket).status_code == 400
 
 
-def test_register_requires_invitation_when_configured(client, monkeypatch):
+def test_wrong_invite_leaves_ticket_available(client, outbox, monkeypatch):
     monkeypatch.setattr(
         client.app.state,
         "settings",
         client.app.state.settings.model_copy(update={"registration_code": "試走会"}),
     )
-    for code in (None, "wrong"):
-        response = client.post(
-            "/v1/auth/register", json={**register_input(), "registration_code": code}
-        )
-        assert response.status_code == 403
+    ticket = ticket_for(client, outbox)
+    assert register(client, ticket).status_code == 403
+    assert register(client, ticket, registration_code="wrong").status_code == 403
+    assert register(client, ticket, registration_code="試走会").status_code == 201
 
-    response = client.post(
-        "/v1/auth/register", json={**register_input(), "registration_code": "試走会"}
+
+def test_conflicting_username_leaves_ticket_available(client, outbox):
+    assert register(client, ticket_for(client, outbox)).status_code == 201
+    ticket = ticket_for(client, outbox, "second@example.org")
+    assert register(client, ticket).status_code == 409
+    assert register(client, ticket, username="rider_2").status_code == 201
+
+
+def test_same_email_can_only_create_one_account(client, outbox):
+    first_ticket = ticket_for(client, outbox)
+    second_ticket = ticket_for(client, outbox)
+    assert register(client, first_ticket).status_code == 201
+    assert register(client, second_ticket, username="rider_2").status_code == 409
+
+
+def test_expired_links_tickets_and_sessions_are_rejected(client, outbox, session_factory):
+    ticket = ticket_for(client, outbox)
+    link = request_email(client, outbox)
+    with session_factory() as db:
+        old = utcnow() - timedelta(seconds=2)
+        db.execute(update(AuthLink).values(expires_at=old))
+        db.commit()
+
+    assert verify(client, link).status_code == 400
+    assert register(client, ticket).status_code == 400
+    account = register(client, ticket_for(client, outbox)).json()
+    with session_factory() as db:
+        db.execute(update(SessionToken).values(expires_at=old))
+        db.commit()
+    response = client.get("/v1/me", headers=bearer(account["token"]))
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_email_requests_do_not_reveal_account_existence(client, outbox):
+    account = register(client, ticket_for(client, outbox)).json()
+    for email in (EMAIL, "unregistered@example.org"):
+        result = client.post("/v1/auth/email/request", json={"email": email})
+        assert result.status_code == 202
+        assert not result.content
+    assert client.get("/v1/me", headers=bearer(account["token"])).status_code == 200
+
+
+def test_email_rate_limit_normalizes_address_and_resets_after_window(
+    client, outbox, session_factory
+):
+    for _ in range(auth.MAIL_PER_EMAIL_LIMIT):
+        request_email(client, outbox)
+    response = client.post("/v1/auth/email/request", json={"email": "RIDER@EXAMPLE.ORG"})
+    assert response.status_code == 429
+    assert 0 < int(response.headers["retry-after"]) <= 600
+    assert len(outbox) == auth.MAIL_PER_EMAIL_LIMIT
+    with session_factory() as db:
+        old = utcnow() - auth.MAIL_RATE_WINDOW - timedelta(seconds=1)
+        db.execute(update(AuthRateLimit).values(window_started_at=old))
+        db.commit()
+    request_email(client, outbox)
+    assert len(outbox) == auth.MAIL_PER_EMAIL_LIMIT + 1
+
+
+def test_ip_limit_crosses_email_addresses(client, outbox, monkeypatch):
+    monkeypatch.setattr(auth, "MAIL_PER_IP_LIMIT", 2)
+    request_email(client, outbox, "first@example.org")
+    request_email(client, outbox, "second@example.org")
+    response = client.post("/v1/auth/email/request", json={"email": "third@example.org"})
+    assert response.status_code == 429
+    assert len(outbox) == 2
+
+
+def test_email_request_cleans_expired_links_and_stale_buckets(client, outbox, session_factory):
+    old_token = request_email(client, outbox, "old@example.org")
+    with session_factory() as db:
+        db.execute(update(AuthLink).values(expires_at=utcnow() - timedelta(seconds=2)))
+        db.execute(update(AuthRateLimit).values(window_started_at=utcnow() - timedelta(days=2)))
+        db.commit()
+
+    active_token = request_email(client, outbox)
+    with session_factory() as db:
+        links = db.scalars(select(AuthLink.token_digest)).all()
+        rate_keys = db.scalars(select(AuthRateLimit.key)).all()
+        assert links == [auth.token_digest(active_token)]
+        assert len(rate_keys) == 2
+    assert verify(client, old_token).status_code == 400
+
+
+def test_failed_delivery_revokes_only_its_own_link(client, outbox, monkeypatch):
+    working = request_email(client, outbox)
+
+    def fail_delivery(_settings, email, token):
+        outbox.append((email, token))
+        raise auth.MailDeliveryError("private upstream data")
+
+    monkeypatch.setattr(auth, "send_sign_in_link", fail_delivery)
+    failed = client.post("/v1/auth/email/request", json={"email": EMAIL})
+    assert failed.status_code == 503
+    assert "private upstream data" not in failed.text
+    assert verify(client, outbox[-1][1]).status_code == 400
+    assert verify(client, working).status_code == 200
+
+
+def test_legacy_account_can_link_email_and_keeps_identity(client, outbox, session_factory):
+    user_id, old_session = add_legacy_rider(session_factory)
+    assert client.get("/v1/me", headers=old_session).json()["has_email"] is False
+    assert client.post("/v1/auth/email/link", json={"email": EMAIL}).status_code == 401
+    queued = client.post("/v1/auth/email/link", json={"email": EMAIL}, headers=old_session)
+    assert queued.status_code == 202
+    assert not queued.content
+    token = outbox[-1][1]
+    _other_user_id, other_session = add_legacy_rider(session_factory, "other_rider")
+    assert verify(client, token).status_code == 401
+    assert verify(client, token, headers=bearer("stale-session")).status_code == 401
+    assert verify(client, token, headers=other_session).status_code == 403
+    result = verify(client, token, headers=old_session)
+    assert result.status_code == 200
+    data = result.json()
+    assert data["user"]["id"] == user_id
+    assert data["user"]["has_email"] is True
+    assert client.get("/v1/me", headers=bearer(data["token"])).json()["id"] == user_id
+    assert client.get("/v1/me", headers=old_session).json()["has_email"] is True
+    assert verify(client, token, headers=old_session).status_code == 400
+    assert verify(client, request_email(client, outbox)).json()["user"]["id"] == user_id
+    assert (
+        client.post(
+            "/v1/auth/email/link", json={"email": "other@example.org"}, headers=old_session
+        ).status_code
+        == 409
     )
-    assert response.status_code == 201
 
 
-def test_invalid_form_is_rejected(client):
-    for invalid_field in (
-        {"username": "名前"},
-        {"username": "a"},
-        {"display_name": "   "},
-        {"password": "short"},
-        {"registration_code": "x" * 129},
-    ):
-        response = client.post("/v1/auth/register", json={**register_input(), **invalid_field})
-        assert response.status_code == 422
-
-    response = client.post("/v1/auth/register", json={**register_input(), "password": "hideme"})
-    assert "hideme" not in response.text
-
-
-def test_login_distinguishes_valid_session_from_failed_credentials(client):
-    client.post("/v1/auth/register", json=register_input())
-    unknown = client.post("/v1/auth/login", json=login_input("unknown"))
-    wrong = client.post("/v1/auth/login", json={**login_input(), "password": "wrong"})
-    assert unknown.status_code == wrong.status_code == 401
-    assert unknown.headers["www-authenticate"] == "Bearer"
-    assert unknown.json() == wrong.json()
-
-    good = client.post("/v1/auth/login", json=login_input("RIDER_1"))
-    assert good.status_code == 200
-    assert client.get("/v1/me", headers=bearer(good.json()["token"])).status_code == 200
-
-
-def test_login_upgrades_older_password_parameters(client, session_factory):
-    user_id = client.post("/v1/auth/register", json=register_input()).json()["user"]["id"]
-    older_hash = Argon2Hasher(time_cost=1).hash(login_input()["password"])
+def test_email_binding_conflict_does_not_replace_the_owner(client, outbox, session_factory):
+    owner = register(client, ticket_for(client, outbox)).json()["user"]["id"]
+    legacy_user_id, legacy_session = add_legacy_rider(session_factory)
+    response = client.post("/v1/auth/email/link", json={"email": EMAIL}, headers=legacy_session)
+    assert response.status_code == 202
+    assert verify(client, outbox[-1][1], headers=legacy_session).status_code == 409
     with session_factory() as db:
-        db.get(User, user_id).password_hash = older_hash
-        db.commit()
-
-    assert client.post("/v1/auth/login", json=login_input()).status_code == 200
-    with session_factory() as db:
-        assert db.get(User, user_id).password_hash != older_hash
+        assert db.get(User, owner).email == EMAIL
+        assert db.get(User, legacy_user_id).email is None
 
 
-def test_unauthenticated_and_expired_sessions(client, session_factory):
+def test_invalid_input_is_rejected_without_echoing_the_value(client):
+    invalid = "invalid-address-value"
+    result = client.post("/v1/auth/email/request", json={"email": invalid})
+    assert result.status_code == 422
+    assert invalid not in result.text
+    assert verify(client, "invalid").status_code == 400
     assert client.get("/v1/me").status_code == 401
-    assert client.get("/v1/me", headers=bearer("invalid")).status_code == 401
-    data = client.post("/v1/auth/register", json=register_input()).json()
-    with session_factory() as db:
-        session = db.scalar(select(SessionToken).where(SessionToken.user_id == data["user"]["id"]))
-        session.expires_at = utcnow() - timedelta(seconds=1)
-        db.commit()
 
-    assert client.get("/v1/me", headers=bearer(data["token"])).status_code == 401
-    assert client.post("/v1/auth/login", json=login_input()).status_code == 200
-    with session_factory() as db:
-        assert (
-            len(
-                db.scalars(
-                    select(SessionToken).where(SessionToken.user_id == data["user"]["id"])
-                ).all()
-            )
-            == 1
+
+def test_concurrent_verification_consumes_only_once(concurrent_client, outbox):
+    token = request_email(concurrent_client, outbox)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [pool.submit(verify, concurrent_client, token) for _ in range(2)]
+        assert sorted(request.result().status_code for request in requests) == [200, 400]
+
+
+def test_concurrent_email_requests_share_one_quota(concurrent_client, outbox, monkeypatch):
+    monkeypatch.setattr(auth, "MAIL_PER_EMAIL_LIMIT", 1)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [
+            pool.submit(concurrent_client.post, "/v1/auth/email/request", json={"email": EMAIL})
+            for _ in range(2)
+        ]
+        assert sorted(request.result().status_code for request in requests) == [202, 429]
+    assert len(outbox) == 1
+
+
+def test_concurrent_bindings_can_set_only_one_email(concurrent_client, outbox):
+    session_factory = concurrent_client.app.state.session_factory
+    _user_id, old_session = add_legacy_rider(session_factory)
+    for email in (EMAIL, "other@example.org"):
+        response = concurrent_client.post(
+            "/v1/auth/email/link", json={"email": email}, headers=old_session
         )
+        assert response.status_code == 202
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [
+            pool.submit(verify, concurrent_client, token, old_session) for _email, token in outbox
+        ]
+        assert sorted(request.result().status_code for request in requests) == [200, 409]
 
 
-def test_logout_revokes_one_session_and_can_be_repeated(client):
-    first = client.post("/v1/auth/register", json=register_input()).json()
-    second = client.post("/v1/auth/login", json=login_input()).json()
+def test_logout_and_account_deletion_revoke_the_correct_sessions(client, outbox, session_factory):
+    first = register(client, ticket_for(client, outbox)).json()
+    second = verify(client, request_email(client, outbox)).json()
+    third = verify(client, request_email(client, outbox)).json()
     for _ in range(2):
         result = client.post("/v1/auth/logout", headers=bearer(first["token"]))
         assert result.status_code == 204
@@ -133,15 +327,9 @@ def test_logout_revokes_one_session_and_can_be_repeated(client):
     assert client.post("/v1/auth/logout").status_code == 204
     assert client.get("/v1/me", headers=bearer(first["token"])).status_code == 401
     assert client.get("/v1/me", headers=bearer(second["token"])).status_code == 200
-
-
-def test_delete_account_revokes_all_sessions(client, session_factory):
-    first = client.post("/v1/auth/register", json=register_input()).json()
-    second = client.post("/v1/auth/login", json=login_input()).json()
-    assert client.delete("/v1/me", headers=bearer(first["token"])).status_code == 204
-    for session in (first, second):
-        assert client.get("/v1/me", headers=bearer(session["token"])).status_code == 401
-    assert client.post("/v1/auth/login", json=login_input()).status_code == 401
+    assert client.delete("/v1/me", headers=bearer(second["token"])).status_code == 204
+    assert client.get("/v1/me", headers=bearer(second["token"])).status_code == 401
+    assert client.get("/v1/me", headers=bearer(third["token"])).status_code == 401
     with session_factory() as db:
         assert db.get(User, first["user"]["id"]) is None
         assert (

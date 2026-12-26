@@ -1,14 +1,20 @@
 import { ApiError } from './errors';
 import type {
+  AccountPublic,
   AuthSession,
-  Credentials,
+  EmailVerification,
   NewPost,
+  Passkey,
+  PasskeyLoginOptions,
+  PasskeyRegistrationOptions,
+  PasskeyRegistrationVerification,
+  PasskeyVerification,
   Post,
   PostFilters,
   Registration,
   Spot,
   SpotFilters,
-  User,
+  SpotPhoto,
 } from './types';
 
 const productionOrigin = 'https://api.geek-poc.asari194617.com';
@@ -23,7 +29,8 @@ export type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
 interface RequestOptions {
   method?: Method;
   query?: SpotFilters | PostFilters | Record<string, QueryValue>;
-  body?: Credentials | Registration | NewPost | { reason: string };
+  body?: object;
+  empty?: boolean;
   idempotencyKey?: string;
   token?: string | null;
   signal?: AbortSignal;
@@ -69,6 +76,7 @@ export function createApi({
       token,
       query,
       body,
+      empty,
       signal,
       idempotencyKey,
     } = options;
@@ -116,7 +124,7 @@ export function createApi({
         throw new ApiError('http', response.status);
       }
 
-      if (response.status === 204) {
+      if (empty || response.status === 204) {
         return undefined as T;
       }
 
@@ -142,10 +150,26 @@ export function createApi({
   return {
     baseUrl: origin,
 
-    login(input: Credentials) {
-      return request<AuthSession>('/auth/login', {
+    requestEmail(email: string) {
+      return request<void>('/auth/email/request', {
         method: 'POST',
-        body: input,
+        body: { email },
+        empty: true,
+      });
+    },
+    requestEmailLink(email: string, token: string) {
+      return request<void>('/auth/email/link', {
+        method: 'POST',
+        body: { email },
+        token,
+        empty: true,
+      });
+    },
+    verifyEmail(token: string, sessionToken?: string | null) {
+      return request<EmailVerification>('/auth/email/verify', {
+        method: 'POST',
+        body: { token },
+        token: sessionToken,
       });
     },
     register(input: Registration) {
@@ -158,12 +182,57 @@ export function createApi({
       return request<void>('/auth/logout', { method: 'POST', token });
     },
     getMe(token: string, signal?: AbortSignal) {
-      return request<User>('/me', { token, signal });
+      return request<AccountPublic>('/me', { token, signal });
     },
     deleteMe(token: string) {
       return request<void>('/me', { method: 'DELETE', token });
     },
 
+    getPasskeyRegistrationOptions(token: string) {
+      return request<PasskeyRegistrationOptions>(
+        '/auth/passkeys/register/options',
+        { method: 'POST', token },
+      );
+    },
+    verifyPasskeyRegistration(
+      body: PasskeyRegistrationVerification,
+      token: string,
+    ) {
+      return request<void>('/auth/passkeys/register/verify', {
+        method: 'POST',
+        body,
+        token,
+      });
+    },
+    getPasskeyLoginOptions() {
+      return request<PasskeyLoginOptions>('/auth/passkeys/login/options', {
+        method: 'POST',
+      });
+    },
+    verifyPasskeyLogin(body: PasskeyVerification) {
+      return request<AuthSession>('/auth/passkeys/login/verify', {
+        method: 'POST',
+        body,
+      });
+    },
+    listPasskeys(token: string, signal?: AbortSignal) {
+      return request<Passkey[]>('/auth/passkeys', { token, signal });
+    },
+    deletePasskey(id: number, token: string) {
+      return request<void>(`/auth/passkeys/${id}`, { method: 'DELETE', token });
+    },
+
+    getSearchSuggestions(signal?: AbortSignal) {
+      return request<{ popular: string[] }>('/spots/search-suggestions', {
+        signal,
+      });
+    },
+    recordSearch(query: string) {
+      return request<void>('/spots/search-events', {
+        method: 'POST',
+        body: { query },
+      });
+    },
     listSpots(
       query?: SpotFilters,
       token?: string | null,
@@ -173,6 +242,12 @@ export function createApi({
     },
     getSpot(id: number, token?: string | null, signal?: AbortSignal) {
       return request<Spot>(`/spots/${id}`, { token, signal });
+    },
+    getSpotPhoto(spotId: number, maxWidth?: 400 | 960, signal?: AbortSignal) {
+      return request<SpotPhoto>(`/spot-photos/${spotId}`, {
+        query: { max_width: maxWidth },
+        signal,
+      });
     },
     setFavorite(id: number, saved: boolean, token: string) {
       return request<void>(`/spots/${id}/favorite`, {

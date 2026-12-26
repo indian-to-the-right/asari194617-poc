@@ -1,17 +1,19 @@
 """Populate a migrated database with the beta fixtures."""
 
+from collections.abc import Callable
 from datetime import timedelta
-from secrets import token_urlsafe
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .auth import hash_password
 from .config import Settings
 from .db import build_engine
-from .models import Post, SeedRun, Spot, User, utcnow
+from .models import Post, SearchTerm, SeedRun, Spot, User, utcnow
 
 SEED_NAME = "niigata-beta-v1"
+SEARCH_SEED_NAME = "niigata-search-v1"
+PLACE_ID_SEED_NAME = "niigata-place-ids-v1"
 
 # Geographic coordinates and facilities follow the sources linked in the runbook.
 SPOTS = (
@@ -24,6 +26,7 @@ SPOTS = (
         "longitude": 138.8249198,
         "parking": "駐車場があります。二輪は現地の案内に従ってください。",
         "illustration": "coast",
+        "google_place_id": "ChIJU8Qpdmbq9F8RduUT9fTyZCU",
     },
     {
         "name": "道の駅 SORAIRO 国上",
@@ -34,6 +37,7 @@ SPOTS = (
         "longitude": 138.825171,
         "parking": "駐車場があります。二輪は現地の案内に従ってください。",
         "illustration": "rest",
+        "google_place_id": "ChIJNwfNRS_l9F8R-nzlFGDD4Ys",
     },
     {
         "name": "ツバメコーヒー",
@@ -44,6 +48,7 @@ SPOTS = (
         "longitude": 138.88737747,
         "parking": None,
         "illustration": "cafe",
+        "google_place_id": "ChIJf_AzjtDl9F8RexL7QPB2n1I",
     },
     {
         "name": "福寿温泉 じょんのび館",
@@ -54,6 +59,7 @@ SPOTS = (
         "longitude": 138.831802,
         "parking": "駐車場があります。二輪は現地の案内に従ってください。",
         "illustration": "onsen",
+        "google_place_id": "ChIJKX2e32_p9F8RGChwSktVoXY",
     },
     {
         "name": "八方台いこいの森",
@@ -64,13 +70,14 @@ SPOTS = (
         "longitude": 138.937669,
         "parking": "駐車場があります。手前に急な坂があります。",
         "illustration": "mountain",
+        "google_place_id": "ChIJ3ZGysM-n9V8RR9Vcgx9ELVQ",
     },
 )
 
 RIDERS = {
-    "sample_nao": "ナオ（サンプル）",
-    "sample_miki": "ミキ（サンプル）",
-    "sample_kei": "ケイ（サンプル）",
+    "sample_nao": "ナオ",
+    "sample_miki": "ミキ",
+    "sample_kei": "ケイ",
 }
 
 # Hours before the first seed run, author, optional spot, example ride note.
@@ -113,50 +120,98 @@ POSTS = (
     ),
 )
 
+# Initial ranking weights for published fixtures. User searches increment these counts.
+SEARCH_TERMS = {
+    "角田浜": 26,
+    "道の駅": 21,
+    "新潟市": 16,
+    "温泉": 13,
+    "カフェ": 11,
+    "八方台": 7,
+    "燕市": 5,
+}
 
-def seed(session: Session) -> bool:
-    """Insert the fixtures in one transaction, leaving later changes intact."""
+
+def seed_once(session: Session, name: str, populate: Callable[[Session], None]) -> bool:
     claimed = False
     try:
         with session.begin():
-            if session.get(SeedRun, SEED_NAME) is not None:
+            if session.get(SeedRun, name) is not None:
                 return False
 
             # Claim the seed before creating any records so simultaneous runs serialize.
-            session.add(SeedRun(name=SEED_NAME))
+            session.add(SeedRun(name=name))
             session.flush()
             claimed = True
-
-            now = utcnow()
-            spots = {data["name"]: Spot(**data) for data in SPOTS}
-            riders = {
-                username: User(
-                    username=username,
-                    display_name=display_name,
-                    password_hash=hash_password(token_urlsafe(32)),
-                    created_at=now - timedelta(days=4),
-                )
-                for username, display_name in RIDERS.items()
-            }
-            session.add_all([*spots.values(), *riders.values()])
-            session.flush()
-
-            session.add_all(
-                Post(
-                    user_id=riders[author].id,
-                    spot_id=spots[name].id if name is not None else None,
-                    body=body,
-                    created_at=now - timedelta(hours=hours),
-                )
-                for hours, author, name, body in POSTS
-            )
+            populate(session)
     except IntegrityError:
         # A concurrent run may have committed after our first read.
         # Content collisions after the claim must still fail and roll back.
-        if not claimed and session.get(SeedRun, SEED_NAME) is not None:
-            return False
+        if not claimed:
+            with session.begin():
+                if session.get(SeedRun, name) is not None:
+                    return False
         raise
     return True
+
+
+def populate_spots_and_posts(session: Session) -> None:
+    now = utcnow()
+    spots = {data["name"]: Spot(**data) for data in SPOTS}
+    riders = {
+        username: User(
+            username=username, display_name=display_name, created_at=now - timedelta(days=4)
+        )
+        for username, display_name in RIDERS.items()
+    }
+    session.add_all([*spots.values(), *riders.values()])
+    session.flush()
+
+    session.add_all(
+        Post(
+            user_id=riders[author].id,
+            spot_id=spots[name].id if name is not None else None,
+            body=body,
+            created_at=now - timedelta(hours=hours),
+        )
+        for hours, author, name, body in POSTS
+    )
+
+
+def populate_search_terms(session: Session) -> None:
+    existing = set(
+        session.scalars(select(SearchTerm.term).where(SearchTerm.term.in_(SEARCH_TERMS)))
+    )
+    session.add_all(
+        SearchTerm(term=term, count=count)
+        for term, count in SEARCH_TERMS.items()
+        if term not in existing
+    )
+
+
+def populate_place_ids(session: Session) -> None:
+    for fixture in SPOTS:
+        fingerprint = {key: value for key, value in fixture.items() if key != "google_place_id"}
+        candidates = session.scalars(
+            select(Spot)
+            .where(Spot.name == fixture["name"], Spot.region == fixture["region"])
+            .with_for_update()
+        )
+        matches = [
+            spot
+            for spot in candidates
+            if all(getattr(spot, field) == value for field, value in fingerprint.items())
+        ]
+        if len(matches) == 1 and matches[0].google_place_id is None:
+            matches[0].google_place_id = fixture["google_place_id"]
+
+
+def seed(session: Session) -> bool:
+    """Apply each fixture set once, leaving later changes intact."""
+    content_inserted = seed_once(session, SEED_NAME, populate_spots_and_posts)
+    search_inserted = seed_once(session, SEARCH_SEED_NAME, populate_search_terms)
+    place_ids_inserted = seed_once(session, PLACE_ID_SEED_NAME, populate_place_ids)
+    return content_inserted or search_inserted or place_ids_inserted
 
 
 def main() -> None:

@@ -1,4 +1,4 @@
-import { MapPin } from 'lucide-react-native';
+import { ArrowLeft, MapPin } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import {
   FlatList,
@@ -20,6 +20,7 @@ import { useSession } from '../../session';
 import {
   Button,
   Card,
+  IconButton,
   Row,
   Screen,
   ScreenHeader,
@@ -31,6 +32,7 @@ import { MapPreview } from './MapPreview';
 
 type Props = {
   spotId?: number;
+  onBack?: () => void;
   onOpenSpot: (id: number) => void;
   onRequireAccount: () => void;
 };
@@ -42,7 +44,7 @@ export function MapScreen(props: Props) {
   return <MapContent key={props.spotId ?? 'overview'} {...props} />;
 }
 
-function MapContent({ spotId, onOpenSpot, onRequireAccount }: Props) {
+function MapContent({ spotId, onBack, onOpenSpot, onRequireAccount }: Props) {
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<SpotResult>();
   const [selectedId, setSelectedId] = useState(spotId);
@@ -95,10 +97,23 @@ function MapContent({ spotId, onOpenSpot, onRequireAccount }: Props) {
   return (
     <Screen
       scroll={false}
-      edges={['top', 'left', 'right']}
+      edges={
+        onBack ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']
+      }
       contentStyle={{ gap: spacing.md }}
     >
-      <ScreenHeader title="地図で探す" />
+      {onBack ? (
+        <Row>
+          <IconButton
+            label="戻る"
+            onPress={onBack}
+            icon={<ArrowLeft color={colors.text} size={21} />}
+          />
+          <ScreenHeader title="地図で探す" />
+        </Row>
+      ) : (
+        <ScreenHeader title="地図で探す" />
+      )}
 
       {selectedSpot ? (
         <>

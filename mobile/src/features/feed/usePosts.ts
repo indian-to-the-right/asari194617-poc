@@ -1,51 +1,99 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useReducer, useRef } from 'react';
 
-import { api, messageForError, type Post } from '@/api';
+import { api, messageForError, type Post, type PostFilters } from '@/api';
 
 import {
+  before,
+  collectNewerPosts,
   initialPage,
   pageSize,
   updatePostPage,
   type LoadPhase,
+  type PageDirection,
+  type PostCursor,
 } from './postPage';
 
-export function usePosts(spotId: number | undefined, token: string | null) {
+export function usePosts(
+  spotId: number | undefined,
+  token: string | null,
+  located = false,
+) {
   const [page, dispatch] = useReducer(updatePostPage, initialPage);
-  const scope = useMemo(() => ({ spotId, token }), [spotId, token]);
+  const scope = useMemo(
+    () => ({ spotId, token, located }),
+    [spotId, token, located],
+  );
   const loadedScope = useRef<typeof scope | null>(null);
-  const active = useRef<AbortController | null>(null);
+  const completedOlderPage = useRef<{
+    scope: typeof scope;
+    bound: PostCursor;
+  } | null>(null);
+  const active = useRef<{
+    controller: AbortController;
+    phase: LoadPhase;
+  } | null>(null);
   const cancel = useCallback(() => {
-    active.current?.abort();
+    active.current?.controller.abort();
     active.current = null;
   }, []);
 
   const read = useCallback(
-    async (offset: number, phase: LoadPhase) => {
+    async (phase: LoadPhase, direction: PageDirection, bound?: PostCursor) => {
+      if (
+        active.current &&
+        (phase !== 'refresh' || active.current.phase === 'refresh')
+      )
+        return;
       cancel();
-      const request = new AbortController();
-      active.current = request;
+      const controller = new AbortController();
+      active.current = { controller, phase };
       dispatch({ type: 'load', phase });
-      try {
-        const results = await api.listPosts(
-          { spot_id: scope.spotId, limit: pageSize, offset },
+
+      function fetchPage(filters: PostFilters) {
+        return api.listPosts(
+          {
+            spot_id: scope.spotId,
+            located: scope.located || undefined,
+            ...filters,
+          },
           scope.token,
-          request.signal,
+          controller.signal,
         );
-        if (!request.signal.aborted) {
+      }
+
+      try {
+        const results =
+          direction === 'newer' && bound
+            ? await collectNewerPosts(bound, fetchPage)
+            : await fetchPage({
+                limit: pageSize,
+                ...(bound ? before(bound) : {}),
+              });
+        if (!controller.signal.aborted) {
+          if (
+            direction === 'older' &&
+            bound &&
+            results.at(-1)?.id === bound.id
+          ) {
+            throw new Error('The post cursor did not advance');
+          }
           loadedScope.current = scope;
-          dispatch({ type: 'loaded', results, offset });
+          if (direction === 'older' && bound) {
+            completedOlderPage.current = { scope, bound };
+          }
+          dispatch({ type: 'loaded', results, direction });
         }
       } catch (error) {
-        if (!request.signal.aborted) {
+        if (!controller.signal.aborted) {
           dispatch({
             type: 'failed',
             message: messageForError(error, '投稿を読み込めませんでした。'),
-            offset,
+            phase,
           });
         }
       } finally {
-        if (active.current === request) active.current = null;
+        if (active.current?.controller === controller) active.current = null;
       }
     },
     [cancel, scope],
@@ -53,7 +101,7 @@ export function usePosts(spotId: number | undefined, token: string | null) {
 
   useFocusEffect(
     useCallback(() => {
-      if (loadedScope.current !== scope) void read(0, 'initial');
+      if (loadedScope.current !== scope) void read('initial', 'start');
       return () => {
         if (!active.current) return;
         cancel();
@@ -67,13 +115,35 @@ export function usePosts(spotId: number | undefined, token: string | null) {
     dispatch(action);
   }
 
+  function refresh() {
+    if (page.newestCursor) {
+      void read('refresh', 'newer', page.newestCursor);
+    } else {
+      void read('refresh', 'start');
+    }
+  }
+
+  function loadMore() {
+    if (page.phase !== 'idle' || page.problem || !page.nextCursor) return;
+    const completed = completedOlderPage.current;
+    if (completed?.scope === scope && completed.bound.id === page.nextCursor.id)
+      return;
+    void read('more', 'older', page.nextCursor);
+  }
+
+  function retry() {
+    if (page.problem?.phase === 'more' && page.nextCursor) {
+      void read('more', 'older', page.nextCursor);
+    } else {
+      refresh();
+    }
+  }
+
   return {
     page,
-    refresh: () => void read(0, 'refresh'),
-    loadMore: () => {
-      if (page.nextOffset !== null && !active.current)
-        void read(page.nextOffset, 'more');
-    },
+    refresh,
+    loadMore,
+    retry,
     prepend: (post: Post) => applyChange({ type: 'prepend', post }),
     remove: (id: number) => applyChange({ type: 'remove', id }),
     setLiked: (id: number, liked: boolean) =>

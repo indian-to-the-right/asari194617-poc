@@ -10,8 +10,11 @@ export function MapPreview({
   selectedSpot,
   token,
   onRequireAccount,
+  fallback,
 }: MapPreviewProps) {
   const { isDark } = useTheme();
+
+  if (fallback !== undefined) return fallback;
 
   if (!token) {
     return (
