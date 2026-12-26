@@ -322,6 +322,9 @@ def bind_legacy_email(db: Session, user: User, link: AuthLink, settings: Setting
 def verify_email(
     payload: VerifyInput, db: Database, settings: AuthSettings, credentials: Credentials
 ) -> TokenResponse | RegistrationTicketResponse:
+    if db.get_bind().dialect.name in {"mysql", "mariadb"}:
+        # Let the conditional writes see the latest committed row after waiting for a lock.
+        db.connection(execution_options={"isolation_level": "READ COMMITTED"})
     link = read_link(db, payload.token, (SIGN_IN, LINK_EMAIL))
     if link.purpose == LINK_EMAIL:
         user = optional_user(credentials, db)
@@ -374,6 +377,29 @@ def logout(credentials: Credentials, db: Database) -> None:
             )
         )
         db.commit()
+
+
+@router.post("/auth/logout-others", status_code=status.HTTP_204_NO_CONTENT)
+def logout_others(credentials: Credentials, db: Database) -> None:
+    if credentials is None:
+        raise unauthorized()
+
+    # Validate and lock the calling session until its siblings have been removed.
+    digest = token_digest(credentials.credentials)
+    user_id = db.scalar(
+        select(SessionToken.user_id)
+        .where(SessionToken.token_hash == digest, SessionToken.expires_at > utcnow())
+        .with_for_update()
+    )
+    if user_id is None:
+        raise unauthorized("Invalid or expired session")
+    db.execute(
+        delete(SessionToken).where(
+            SessionToken.user_id == user_id,
+            SessionToken.token_hash != digest,
+        )
+    )
+    db.commit()
 
 
 @router.get("/me")
