@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { ApiError, messageForError, type RegistrationTicket } from '../../api';
+import { ApiError, messageForError } from '../../api';
 import { useSession } from '../../session';
 import { State } from '../../ui';
 import { AuthPage } from './AuthPage';
@@ -8,13 +8,13 @@ import { AuthPage } from './AuthPage';
 type EmailCallbackScreenProps = {
   token: string | undefined;
   onSignedIn: () => void;
-  onRegister: (registrationTicket: RegistrationTicket) => void;
+  onRegister: (registrationTicket: string) => void;
   onBack?: () => void;
 };
 
 type Verification = {
   token: string;
-  result: Promise<RegistrationTicket | null>;
+  result: Promise<{ registration_ticket: string } | null>;
   delivered: boolean;
 };
 
@@ -42,7 +42,7 @@ export function EmailCallbackScreen({
       .then((next) => {
         if (!active || verification.delivered) return;
         verification.delivered = true;
-        if (next) onRegister(next);
+        if (next) onRegister(next.registration_ticket);
         else onSignedIn();
       })
       .catch((caught: unknown) => {

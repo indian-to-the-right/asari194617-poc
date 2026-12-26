@@ -22,7 +22,6 @@ runtime="$configuration/runtime.env"
 if [[ ! -e "$runtime" ]]; then
   database_password=$(openssl rand -hex 24)
   root_password=$(openssl rand -hex 24)
-  registration_code=$(openssl rand -hex 16)
   runtime_tmp=$(mktemp "$configuration/runtime.XXXXXXXX")
   trap 'rm -f -- "$runtime_tmp"' EXIT
   {
@@ -30,7 +29,6 @@ if [[ ! -e "$runtime" ]]; then
     printf 'MARIADB_USER=geek_poc\n'
     printf 'MARIADB_PASSWORD=%s\n' "$database_password"
     printf 'MARIADB_ROOT_PASSWORD=%s\n' "$root_password"
-    printf 'REGISTRATION_CODE=%s\n' "$registration_code"
     printf 'SESSION_TTL_HOURS=336\n'
     printf 'CORS_ORIGINS=\n'
     printf 'GOOGLE_MAPS_API_KEY=\n'

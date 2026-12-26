@@ -12,7 +12,6 @@ export interface Registration {
   registration_ticket: string;
   username: string;
   display_name: string;
-  registration_code?: string;
 }
 
 export interface AuthSession {
@@ -22,7 +21,6 @@ export interface AuthSession {
 
 export interface RegistrationTicket {
   registration_ticket: string;
-  registration_code_required?: boolean;
 }
 
 export type EmailVerification = AuthSession | RegistrationTicket;

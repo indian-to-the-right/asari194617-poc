@@ -27,9 +27,9 @@ sudo -n systemctl enable --now geek-poc-deploy.timer
 sudo -n systemctl start geek-poc-deploy.service
 ```
 
-インストーラーは初回だけ、データベース用パスワードと利用者登録用の招待コードを生成して `/etc/geek-poc/runtime.env` に保存します。権限は root の読み書きに限ります。登録用のコードはテスターへ安全な経路で共有してください。サーバー側の地図プレビューを有効にする場合は、同ファイルに `GOOGLE_MAPS_API_KEY` と `GOOGLE_MAPS_URL_SIGNING_SECRET` を設定します。Web 版の配信元が決まった場合は、`CORS_ORIGINS` に必要なオリジンのみをカンマ区切りで設定します。
+インストーラーは初回だけ、データベース用パスワードを生成して `/etc/geek-poc/runtime.env` に保存します。権限は root の読み書きに限ります。サーバー側の地図プレビューを有効にする場合は、同ファイルに `GOOGLE_MAPS_API_KEY` と `GOOGLE_MAPS_URL_SIGNING_SECRET` を設定します。Web 版の配信元が決まった場合は、`CORS_ORIGINS` に必要なオリジンのみをカンマ区切りで設定します。
 
-本番用 Compose は招待制を必須にします。`REGISTRATION_CODE` が未設定または空文字なら Compose の構成検証で停止します。空白だけなら、マイグレーションの DB 接続前および API 起動時に設定検証で停止します。エラー時は値をログに出さず、`sudoedit /etc/geek-poc/runtime.env` で修正してください。開発用 Compose では従来どおり招待コードを省略できます。
+利用者は本番と開発のどちらでも、メールの確認後にアカウントを作れます。旧設定の `REGISTRATION_CODE` と `REQUIRE_REGISTRATION_CODE` は使いません。
 
 自動デプロイはビルド前に、対象コミットの `compose.yml` と `compose.production.yml` が導入済みのファイルと完全に一致するか照合し、Compose で必須設定を検証します。コメントだけの変更も検出します。不一致や構成エラーがあれば、DB と実行中の API に触れずに停止します。ログには対象 SHA と確認先を記録し、設定値や Compose のエラー原文は出しません。
 

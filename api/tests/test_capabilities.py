@@ -27,7 +27,7 @@ def test_ios_requirements_are_supported_without_disclosing_configuration() -> No
             "spots-v1",
             "posts-v1",
             "email-sign-in-v1",
-            "registration-policy-v1",
+            "open-registration-v1",
             "passkeys-v1",
         ]
     }

@@ -51,7 +51,6 @@ class RegisterInput(BaseModel):
     registration_ticket: str = Field(min_length=1, max_length=256)
     username: str = Field(min_length=3, max_length=32, pattern=r"^[a-z0-9][a-z0-9_-]+$")
     display_name: str = Field(min_length=1, max_length=50)
-    registration_code: str | None = Field(default=None, max_length=128)
 
     @field_validator("username", mode="before")
     @classmethod
@@ -92,7 +91,6 @@ class TokenResponse(BaseModel):
 
 class RegistrationTicketResponse(BaseModel):
     registration_ticket: str
-    registration_code_required: bool
 
 
 def token_digest(token: str) -> str:
@@ -344,21 +342,12 @@ def verify_email(
 
     ticket = create_link(db, settings, link.email, REGISTER)
     db.commit()
-    return RegistrationTicketResponse(
-        registration_ticket=ticket,
-        registration_code_required=bool(settings.registration_code),
-    )
+    return RegistrationTicketResponse(registration_ticket=ticket)
 
 
 @router.post("/auth/register", status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterInput, db: Database, settings: AuthSettings) -> TokenResponse:
     link = read_link(db, payload.registration_ticket, (REGISTER,))
-    invite = settings.registration_code
-    if invite and not secrets.compare_digest(
-        (payload.registration_code or "").encode(), invite.encode()
-    ):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Invalid registration code")
-
     consume_link(db, link)
     user = User(username=payload.username, display_name=payload.display_name, email=link.email)
     db.add(user)
