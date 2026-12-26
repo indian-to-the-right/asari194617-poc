@@ -7,7 +7,10 @@ ConditionPathExists=/etc/geek-poc/runtime.env
 
 [Service]
 Type=oneshot
+WorkingDirectory=/var/lib/geek-poc
+EnvironmentFile=-/etc/geek-poc/deploy-monitor.env
 ExecStart=/usr/local/lib/geek-poc/deploy-main.sh
+ExecStopPost=/usr/local/lib/geek-poc/deploy-monitor.sh
 TimeoutStartSec=25min
 UMask=0077
 NoNewPrivileges=yes

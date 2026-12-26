@@ -41,3 +41,4 @@ fi
 docker compose --env-file "$runtime" --file "$configuration/compose.yml" \
   --file "$configuration/compose.production.yml" config --quiet
 systemctl daemon-reload
+install -o root -g root -m 0755 "$root/deploy/deploy-monitor.sh" /usr/local/lib/geek-poc/
