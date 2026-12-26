@@ -13,6 +13,7 @@ export default defineConfig({
         'src/features/feed/postPage.ts',
         'src/session/model.ts',
         'src/features/discover/searchHistory.ts',
+        'src/features/discover/spotPage.ts',
         'src/features/discover/useSpotSearch.ts',
         'src/features/home/emailToken.ts',
         'src/features/map/postGroups.ts',

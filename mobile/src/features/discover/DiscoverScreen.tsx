@@ -192,7 +192,7 @@ export function DiscoverScreen({
             {results.error}
           </ThemedText>
         ) : null}
-        {results.nextOffset !== null ? (
+        {results.nextCursor !== null ? (
           <Button
             label="さらに見る"
             variant="secondary"
