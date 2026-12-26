@@ -2,11 +2,17 @@
 
 iOS と Android は `react-native-maps` から Google Maps SDK を使います。Web ではログイン済みの利用者に API が署名付きの Maps Static API URL を発行し、ブラウザーが Google から地図画像を読み込みます。地図の設定がない環境でも、スポット一覧と Google Maps で経路を開く操作を使えます。
 
-アプリ専用の Google Cloud プロジェクトを用意し、Cloud Billing を有効にします。SDK の基本地図を利用する場合も請求先の設定が必要です。iOS、Android、Web には個別の API キーを作り、API とアプリの両方を制限します。 [料金の概要](https://developers.google.com/maps/billing-and-pricing/overview) [API キーを保護する方法](https://developers.google.com/maps/api-security-best-practices)
+Google Cloud プロジェクトで Cloud Billing を有効にします。SDK の基本地図を利用する場合も請求先の設定が必要です。iOS、Android、Web には個別の API キーを作り、API とアプリの両方を制限します。 [料金の概要](https://developers.google.com/maps/billing-and-pricing/overview) [API キーを保護する方法](https://developers.google.com/maps/api-security-best-practices)
+
+## 現在の予算とクォータを確認する
+
+- `personal-491908` に月額1,600円のプロジェクト予算 `Geek PoC Maps monthly` を設定しています。無料クレジットなどを差し引く前の実績額が月額予算の50%、90%、100%に達すると通知します。1,600円は設定時の参考相場で10米ドルを下回る額です。 [Cloud Billing の予算と通知](https://docs.cloud.google.com/billing/docs/how-to/budgets) [日本銀行の2026年12月25日の外国為替市況](https://www.boj.or.jp/statistics/market/forex/fxdaily/fxlist/fx261225.pdf)
+- Maps では Cloud Billing による支出上限で利用を自動停止できないため、Maps SDK for iOS の `Street View Requests` と `Paid Map Loads` をそれぞれ日次0件に設定しています。Map ID を使わない基本地図は `Map Loads` の通常枠で利用できます。 [支出上限の対象サービス](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps) [Maps SDK for iOS の料金とクォータ](https://developers.google.com/maps/documentation/ios-sdk/usage-and-billing)
+- 初回配布には Maps SDK for iOS を使います。Android の配布用署名証明書や Web の配信オリジンが決まったら、該当するキーの制限とクォータを決めてから Maps SDK for Android または Maps Static API を有効にします。
 
 ## iOS で地図を表示する
 
-1. アプリ専用のプロジェクト ID を指定します。次のコマンドで SDK とキー管理 API を有効にし、バンドル ID を制限したキーを作成します。
+1. 新しい環境を設定する場合は、対象のプロジェクト ID を指定します。次のコマンドで SDK とキー管理 API を有効にし、バンドル ID を制限したキーを作成します。キー作成の出力は、操作結果にキーの値が含まれるため抑止します。
 
    ```sh
    GEEK_MAPS_PROJECT_ID='your-maps-project-id'
@@ -19,11 +25,14 @@ iOS と Android は `react-native-maps` から Google Maps SDK を使います�
 
    gcloud services api-keys create \
      --project="$GEEK_MAPS_PROJECT_ID" \
-     --key-id=geek-poc-ios-maps \
+     --key-id=geek-poc-ios-sdk \
      --display-name='Geek PoC iOS Maps SDK' \
      --api-target=service=maps-ios-backend.googleapis.com \
      --allowed-bundle-ids=com.asari194617.geekpoc \
-     --format='value(name)'
+     --quiet --verbosity=none >/dev/null 2>&1
+
+   gcloud services api-keys describe geek-poc-ios-sdk \
+     --project="$GEEK_MAPS_PROJECT_ID" --format='yaml(name,restrictions)'
    ```
 
 2. Google Cloud コンソールの [キーと認証情報](https://console.cloud.google.com/google/maps-apis/credentials) でキーを確認し、Expo の TestFlight 用ビルドプロファイルが参照する EAS 環境に `GOOGLE_MAPS_IOS_API_KEY` を Sensitive で登録します。ローカルでネイティブ開発ビルドを使う場合は、この値をビルド時の環境変数に設定します。API キーはネイティブバイナリに組み込まれるため、バンドル ID と API の制限を維持します。
@@ -48,7 +57,10 @@ iOS と Android は `react-native-maps` から Google Maps SDK を使います�
      --display-name='Geek PoC Android Maps SDK' \
      --api-target=service=maps-android-backend.googleapis.com \
      --allowed-application="package_name=com.asari194617.geekpoc,sha1_fingerprint=$GEEK_MAPS_ANDROID_SHA1" \
-     --format='value(name)'
+     --quiet --verbosity=none >/dev/null 2>&1
+
+   gcloud services api-keys describe geek-poc-android-maps \
+     --project="$GEEK_MAPS_PROJECT_ID" --format='yaml(name,restrictions)'
    ```
 
 3. ビルド環境に `GOOGLE_MAPS_ANDROID_API_KEY` を設定してネイティブアプリを再ビルドし、地図が表示されるか確認します。
