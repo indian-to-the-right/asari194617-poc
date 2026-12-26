@@ -4,7 +4,7 @@ from unicodedata import normalize
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import ColumnElement, Select, delete, func, literal, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, delete, func, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from .auth import current_user, optional_user, unauthorized
@@ -97,6 +97,8 @@ def list_spots(
     saved: bool = False,
     limit: Annotated[int, Query(ge=1, le=100)] = 40,
     offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+    before_created_at: AwareDatetime | None = None,
+    before_id: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
 ) -> list[SpotPublic]:
     statement, favorite_exists = spot_statement(viewer)
     if saved:
@@ -116,6 +118,22 @@ def list_spots(
         if matched_category := category_terms.get(normalize_search(keyword)):
             matches.append(Spot.category == matched_category)
         statement = statement.where(or_(*matches))
+    if before_created_at is not None or before_id is not None:
+        if before_created_at is None or before_id is None or offset:
+            raise HTTPException(
+                status_code=422,
+                detail="Provide before_created_at and before_id together without offset",
+            )
+        try:
+            boundary = before_created_at.astimezone(UTC).replace(tzinfo=None)
+        except OverflowError as error:
+            raise HTTPException(status_code=422, detail="Invalid before_created_at") from error
+        statement = statement.where(
+            or_(
+                Spot.created_at < boundary,
+                and_(Spot.created_at == boundary, Spot.id < before_id),
+            )
+        )
     statement = statement.order_by(Spot.created_at.desc(), Spot.id.desc())
     return [
         spot_response(spot, is_saved, post_count, settings)

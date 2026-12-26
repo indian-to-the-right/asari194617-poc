@@ -3,21 +3,22 @@ import { useCallback, useRef, useState } from 'react';
 
 import { api, messageForError, type Spot, type SpotCategory } from '@/api';
 
+import { nextSpotCursor, type SpotCursor } from './spotPage';
+
 const PAGE_SIZE = 16;
 const MAX_PAGE_SIZE = 100;
-const MAX_OFFSET = 10_000;
 type RequestKind = 'initial' | 'refresh' | 'more' | 'revalidate';
 
 type SearchResults = {
   error: string | null;
-  nextOffset: number | null;
+  nextCursor: SpotCursor | null;
   pending: RequestKind | null;
   spots: Spot[];
 };
 
 const initialResults: SearchResults = {
   error: null,
-  nextOffset: null,
+  nextCursor: null,
   pending: 'initial',
   spots: [],
 };
@@ -38,7 +39,11 @@ export function useSpotSearch(
   } | null>(null);
 
   const request = useCallback(
-    async (kind: RequestKind, offset = 0, limit = PAGE_SIZE) => {
+    async (
+      kind: RequestKind,
+      cursor: SpotCursor | null = null,
+      limit = PAGE_SIZE,
+    ) => {
       active.current?.abort();
       const controller = new AbortController();
       active.current = controller;
@@ -50,13 +55,13 @@ export function useSpotSearch(
       );
       try {
         const spots = await api.listSpots(
-          { q: query, category, offset, limit },
+          { q: query, category, ...cursor, limit },
           token,
           controller.signal,
         );
         if (controller.signal.aborted) return;
-        const nextOffset = offset + spots.length;
-        fetchedSize.current = nextOffset;
+        fetchedSize.current =
+          (kind === 'more' ? fetchedSize.current : 0) + spots.length;
         const updated = spots.map((spot) => {
           const saved = savesDuringRequest.current.get(spot.id);
           return saved === undefined ? spot : { ...spot, saved };
@@ -71,10 +76,7 @@ export function useSpotSearch(
           updated.forEach((spot) => merged.set(spot.id, spot));
           return {
             error: null,
-            nextOffset:
-              spots.length === limit && nextOffset <= MAX_OFFSET
-                ? nextOffset
-                : null,
+            nextCursor: nextSpotCursor(spots, limit),
             pending: null,
             spots: [...merged.values()],
           };
@@ -109,7 +111,7 @@ export function useSpotSearch(
           MAX_PAGE_SIZE,
           Math.max(PAGE_SIZE, fetchedSize.current),
         );
-        void request('revalidate', 0, limit);
+        void request('revalidate', null, limit);
       } else {
         fetchedSize.current = 0;
         void request('initial');
@@ -124,8 +126,8 @@ export function useSpotSearch(
       void request('refresh');
     },
     loadMore: () => {
-      if (results.nextOffset !== null && active.current === null) {
-        void request('more', results.nextOffset);
+      if (results.nextCursor !== null && active.current === null) {
+        void request('more', results.nextCursor);
       }
     },
     setSaved: (id: number, saved: boolean, savedBy: string) => {
