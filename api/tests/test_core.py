@@ -6,12 +6,32 @@ from pydantic import ValidationError
 
 from app.config import Settings
 from app.main import create_app
+from app.models import Base
 
 
-def test_liveness_and_readiness() -> None:
-    with TestClient(create_app(Settings(database_url="sqlite://"))) as client:
-        assert client.get("/livez").json() == {"status": "ok"}
-        assert client.get("/healthz").json() == {"status": "ok"}
+def test_readiness_accepts_empty_compatible_schema(client: TestClient) -> None:
+    assert client.get("/livez").json() == {"status": "ok"}
+    assert client.get("/healthz").status_code == 200
+    with client.app.state.engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE spots ADD COLUMN future_field INTEGER")
+    assert client.get("/healthz").json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize(
+    "schema_change",
+    [None, "DROP TABLE posts", "ALTER TABLE spots DROP COLUMN google_place_id"],
+)
+def test_incomplete_schema_is_live_but_not_ready(schema_change: str | None) -> None:
+    application = create_app(Settings(database_url="sqlite://"))
+    with TestClient(application) as client:
+        if schema_change is not None:
+            with application.state.engine.begin() as connection:
+                Base.metadata.create_all(connection)
+                connection.exec_driver_sql(schema_change)
+        response = client.get("/healthz")
+        assert response.status_code == 503
+        assert response.json() == {"detail": "database unavailable"}
+        assert client.get("/livez").status_code == 200
 
 
 def test_liveness_persists_when_database_is_unavailable(tmp_path: Path) -> None:

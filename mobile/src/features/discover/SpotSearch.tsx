@@ -34,6 +34,7 @@ import {
   MAX_SEARCH_LENGTH,
   searchTermKey,
   SEED_SEARCH_TERMS,
+  type HistoryDeletion,
 } from './searchHistory';
 import { searchStorage } from './searchStorage';
 
@@ -55,6 +56,7 @@ export function SpotSearch({
   const { colors, spacing } = useTheme();
   const [draft, setDraft] = useState('');
   const [popular, setPopular] = useState<string[] | null>(null);
+  const [historyDeleteFailed, setHistoryDeleteFailed] = useState(false);
   const recent = useSyncExternalStore(
     history.subscribe,
     history.getSnapshot,
@@ -112,6 +114,12 @@ export function SpotSearch({
     }
     onSearch(term);
     dismiss();
+  }
+
+  async function deleteHistory(action: HistoryDeletion) {
+    setHistoryDeleteFailed(false);
+    const saved = await history.dispatch(action);
+    if (!saved) setHistoryDeleteFailed(true);
   }
 
   const draftQuery = cleanSearchTerm(draft);
@@ -217,6 +225,16 @@ export function SpotSearch({
               />
             </Card>
           ) : null}
+          {historyDeleteFailed ? (
+            <ThemedText
+              accessibilityLiveRegion="polite"
+              accessibilityRole="alert"
+              tone="danger"
+              variant="small"
+            >
+              検索履歴を削除できませんでした。もう一度お試しください。
+            </ThemedText>
+          ) : null}
           {visibleRecent.length > 0 ? (
             <Card style={styles.suggestionCard}>
               <Row style={{ paddingHorizontal: spacing.md }}>
@@ -229,7 +247,7 @@ export function SpotSearch({
                 </ThemedText>
                 <Button
                   label="履歴をすべて消す"
-                  onPress={() => void history.dispatch({ type: 'clear' })}
+                  onPress={() => void deleteHistory({ type: 'clear' })}
                   style={{ paddingHorizontal: spacing.sm }}
                   variant="ghost"
                 />
@@ -247,7 +265,7 @@ export function SpotSearch({
                     label={`「${term}」を履歴から消す`}
                     icon={<X aria-hidden color={colors.mutedText} size={17} />}
                     onPress={() =>
-                      void history.dispatch({ type: 'remove', query: term })
+                      void deleteHistory({ type: 'remove', query: term })
                     }
                     variant="plain"
                   />

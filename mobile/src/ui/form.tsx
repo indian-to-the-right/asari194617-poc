@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   StyleSheet,
   TextInput,
   View,
@@ -30,9 +31,11 @@ export function TextField({
   accessibilityLabel = label,
   ...props
 }: TextFieldProps) {
+  const messageId = useId();
+  const errorId = Platform.OS === 'web' && error ? messageId : undefined;
   const { colors, radius, spacing } = useTheme();
   const [focused, setFocused] = useState(false);
-  const border = focused ? colors.primary : colors.border;
+  const border = focused ? colors.primary : colors.inputBorder;
 
   return (
     <View style={{ gap: spacing.xs }}>
@@ -40,6 +43,8 @@ export function TextField({
       <TextInput
         {...props}
         accessibilityLabel={accessibilityLabel}
+        aria-describedby={errorId}
+        aria-invalid={errorId ? true : undefined}
         multiline={multiline}
         onBlur={(event) => {
           setFocused(false);
@@ -69,6 +74,7 @@ export function TextField({
         <ThemedText
           accessibilityLiveRegion="polite"
           accessibilityRole="alert"
+          id={errorId}
           tone="danger"
           variant="small"
         >
