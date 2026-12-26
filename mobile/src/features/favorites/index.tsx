@@ -45,6 +45,6 @@ export function useFavorites() {
     changes,
     toggle: store.toggle,
     beginRead: store.beginRead,
-    subscribe: store.subscribe,
+    getSnapshot: store.getSnapshot,
   };
 }

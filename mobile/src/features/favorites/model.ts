@@ -5,6 +5,7 @@ type Favorite = {
   saved: boolean;
   pending: boolean;
   error?: string;
+  addedSpot?: Spot;
 };
 type Changes = ReadonlyMap<number, Favorite>;
 type Save = (id: number, saved: boolean, token: string) => Promise<void>;
@@ -31,17 +32,29 @@ export function createFavoriteStore(token: string | null, save: Save) {
     publish(new Map(snapshot).set(id, status), added);
   }
 
-  async function toggle(spot: SpotFlag) {
+  async function toggle(spot: SpotFlag | Spot) {
     const { id } = spot;
-    const { saved, pending } = favoriteFor(snapshot, spot);
+    const { saved, pending, addedSpot } = favoriteFor(snapshot, spot);
     if (!token || pending) return;
-    update(id, { saved, pending: true });
+    update(id, { saved, pending: true, addedSpot });
     try {
       await save(id, !saved, token);
-      update(id, { saved: !saved, pending: false }, !saved);
+      update(
+        id,
+        {
+          saved: !saved,
+          pending: false,
+          addedSpot:
+            !saved && 'created_at' in spot
+              ? { ...spot, saved: true }
+              : undefined,
+        },
+        !saved,
+      );
     } catch (error) {
       update(id, {
         saved,
+        addedSpot,
         pending: false,
         error: messageForError(error, '保存状態を変更できませんでした。'),
       });

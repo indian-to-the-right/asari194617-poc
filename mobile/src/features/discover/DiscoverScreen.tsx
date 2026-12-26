@@ -145,6 +145,7 @@ export function DiscoverScreen({
             loadPhoto={index < 3}
             onOpen={() => {
               Keyboard.dismiss();
+              results.visit(spot.id);
               onOpenSpot(spot.id);
             }}
             onToggleSaved={() => {
