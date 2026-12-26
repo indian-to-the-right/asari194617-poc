@@ -2,14 +2,25 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    Header,
+    HTTPException,
+    Path,
+    Query,
+    Response,
+    status,
+)
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import and_, delete, func, literal, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from .auth import UserPublic, current_user, optional_user
-from .db import Database, insert_if_absent
+from .db import Database, ReactionDatabase, commit_reaction, insert_if_absent
+from .metrics import count_after_commit
 from .models import Post, PostLike, PostReport, Spot, User
 
 router = APIRouter(tags=["social"])
@@ -198,20 +209,26 @@ def delete_post(post_id: PostId, db: Database, user: SignedInUser) -> Response:
 
 
 @router.put("/posts/{post_id}/like", status_code=status.HTTP_204_NO_CONTENT)
-def like_post(post_id: PostId, db: Database, user: SignedInUser) -> Response:
+def like_post(
+    post_id: PostId, db: ReactionDatabase, user: SignedInUser, tasks: BackgroundTasks
+) -> Response:
     _locked_post(db, post_id)
-    insert_if_absent(
-        db, PostLike, values={"user_id": user.id, "post_id": post_id}, key_column="post_id"
-    )
-    db.commit()
+    if commit_reaction(db, PostLike(user_id=user.id, post_id=post_id)):
+        count_after_commit(tasks, db, "like_added")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/posts/{post_id}/like", status_code=status.HTTP_204_NO_CONTENT)
-def unlike_post(post_id: PostId, db: Database, user: SignedInUser) -> Response:
+def unlike_post(
+    post_id: PostId, db: ReactionDatabase, user: SignedInUser, tasks: BackgroundTasks
+) -> Response:
     _locked_post(db, post_id)
-    db.execute(delete(PostLike).where(PostLike.user_id == user.id, PostLike.post_id == post_id))
+    result = db.execute(
+        delete(PostLike).where(PostLike.user_id == user.id, PostLike.post_id == post_id)
+    )
     db.commit()
+    if result.rowcount == 1:
+        count_after_commit(tasks, db, "like_removed")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
