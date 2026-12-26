@@ -14,7 +14,6 @@ x-api: &api-service
     - no-new-privileges:true
   environment: &api-environment
     DATABASE_URL: mysql+pymysql://${MARIADB_USER:-geek_poc}:${MARIADB_PASSWORD:?Set MARIADB_PASSWORD in .env}@db:3306/${MARIADB_DATABASE:-geek_poc}?charset=utf8mb4
-    REGISTRATION_CODE: ${REGISTRATION_CODE:-}
     SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-336}
     CORS_ORIGINS: ${CORS_ORIGINS:-}
     GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}

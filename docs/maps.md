@@ -75,3 +75,12 @@ Google Cloud プロジェクトで Cloud Billing を有効にします。SDK の
 4. Web アプリにログインしてスポットを選び、`GET /v1/maps/static?spot_id=<id>&dark=false` が返す `{ "url": "…" }` をブラウザーから直接読み込めることを確認します。Google のクレジット表記を含む地図を表示します。ログや画面共有に URL 全体を出さず、検証結果には表示できたかどうかを記録します。
 
 Web アプリが API と別のオリジンにある場合は、API の CORS にも Web アプリのオリジンを追加します。 [Maps Static API に署名する方法](https://developers.google.com/maps/documentation/maps-static/digital-signature) [Google が地図を直接配信する方法](https://developers.google.com/maps/faq)
+
+## 静的地図の 503 を調べる
+
+[nginx の反映手順](cloudflare.md)に沿って API と同じ版の `geek-poc.conf` を設置し、`nginx -t` の成功後に再読み込みします。nginx は外部から渡されたリクエスト ID を上書きし、API と応答に同じ ID を渡します。Web のネットワークパネルで `/v1/maps/static` の応答ヘッダー `X-Request-ID` を確認します。問い合わせには32桁の ID だけを使い、認証情報、リクエスト URL や署名付き画像 URL を共有しないでください。
+
+1. `/var/log/nginx/geek-poc.access.log` で `request_id` を照合します。`upstream_seconds` は上流の応答時間です。`upstream_timeout`（504）と `upstream_bad_gateway`（502）は nginx で 503 に変換されます。API に到達していない場合、API 側の記録はありません。
+2. `api_unavailable`（503）の場合は API コンテナのログを同じ `request_id` で絞ります。`duration_ms` は API の処理時間です。`maps_config_missing` は API キーまたは署名シークレットの未設定、`maps_signing_secret_invalid` は署名シークレットの形式または長さの異常です。
+
+nginx と curl がある開発環境では、リポジトリのルートで `bash deploy/tests/test-nginx-request-id.sh` を実行できます。ローカルの Unix ソケットを使って上流の 502・503・504 を模擬し、ID とログを検証します。
