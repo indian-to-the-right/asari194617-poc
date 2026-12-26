@@ -1,8 +1,9 @@
+import { Monitor } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 
 import { messageForError } from '../../api';
 import { useSession } from '../../session';
-import { Button, ThemedText } from '../../ui';
+import { SettingsRow, ThemedText, useTheme } from '../../ui';
 import { AuthError } from './AuthPage';
 import { ConfirmationDialog } from './ConfirmationDialog';
 
@@ -17,8 +18,8 @@ export function LogoutNotice() {
       <AuthError
         message={
           user
-            ? '前回のログアウトをサーバーで確認できませんでした。下のボタンで以前のログインを終了できます。'
-            : `この端末ではログアウトしましたが、サーバーでの完了を確認できませんでした。通信が戻ったら同じアカウントでログインし、「${endOthers}」を選んでください。`
+            ? `前回のログアウトをサーバーで確認できませんでした。「ログインとセキュリティ」で「${endOthers}」を選んでください。`
+            : `この端末ではログアウトしましたが、サーバーでの完了を確認できませんでした。通信が戻ったら同じアカウントでログインし、「ログインとセキュリティ」で「${endOthers}」を選んでください。`
         }
       />
     );
@@ -39,6 +40,7 @@ export function LogoutNotice() {
 
 export function OtherSessions() {
   const { signOutOthers } = useSession();
+  const { colors } = useTheme();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,14 +66,13 @@ export function OtherSessions() {
 
   return (
     <>
-      <LogoutNotice />
-      <Button
+      <SettingsRow
+        icon={<Monitor color={colors.text} size={18} />}
         label={endOthers}
         onPress={() => {
           setError(null);
           setConfirming(true);
         }}
-        variant="secondary"
       />
       {confirming ? (
         <ConfirmationDialog
