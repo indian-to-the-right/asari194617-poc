@@ -14,6 +14,10 @@ interface SessionState {
   user: AccountPublic | null;
   token: string | null;
   restoreError: string | null;
+  logout?: {
+    userId?: number;
+    status: 'pending' | 'confirmed' | 'unconfirmed' | 'othersConfirmed';
+  };
 }
 
 interface SessionStorage {
@@ -29,6 +33,7 @@ type SessionApi = Pick<
   | 'verifyEmail'
   | 'register'
   | 'logout'
+  | 'logoutOthers'
   | 'getMe'
   | 'deleteMe'
 >;
@@ -68,12 +73,14 @@ export function createSessionModel(
   function complete(
     session: AuthSession | null,
     restoreError: string | null = null,
+    logout?: SessionState['logout'],
   ) {
     update({
       status: 'ready',
       user: session?.user ?? null,
       token: session?.token ?? null,
       restoreError,
+      logout,
     });
   }
 
@@ -170,7 +177,15 @@ export function createSessionModel(
       void client.logout(session.token).catch(() => {});
       throw error;
     }
-    complete(session);
+    const previous = state.logout;
+    complete(
+      session,
+      null,
+      previous?.userId === session.user.id &&
+        (previous.status === 'pending' || previous.status === 'unconfirmed')
+        ? previous
+        : undefined,
+    );
   }
 
   function startSession(authenticate: () => Promise<AuthSession>) {
@@ -211,16 +226,51 @@ export function createSessionModel(
     }, false);
   }
 
+  async function confirmLogout(
+    token: string,
+    pending: NonNullable<SessionState['logout']>,
+  ) {
+    let confirmed = true;
+    try {
+      await client.logout(token);
+    } catch (error) {
+      confirmed = isUnauthorized(error);
+    }
+    // A delayed response cannot replace a newer logout or affect another rider.
+    if (state.logout !== pending) return;
+    update({
+      ...state,
+      logout: {
+        userId: pending.userId,
+        status: confirmed ? 'confirmed' : 'unconfirmed',
+      },
+    });
+  }
+
   function signOut() {
     return runAction(async () => {
       const token = state.token ?? (await storage.readToken());
       await storage.removeToken();
-      complete(null);
-
-      if (token) {
-        // The local logout still works when the server cannot be reached.
-        void client.logout(token).catch(() => {});
+      if (!token) {
+        complete(null);
+        return;
       }
+      const pending = { userId: state.user?.id, status: 'pending' } as const;
+      complete(null, null, pending);
+      void confirmLogout(token, pending);
+    });
+  }
+
+  function signOutOthers() {
+    return runAction(async () => {
+      if (!state.token) throw new ApiError('http', 401);
+      try {
+        await client.logoutOthers(state.token);
+      } catch (error) {
+        if (isUnauthorized(error)) await clearStoredSession();
+        throw error;
+      }
+      update({ ...state, logout: { status: 'othersConfirmed' } });
     });
   }
 
@@ -266,6 +316,7 @@ export function createSessionModel(
     register: (input: Registration) =>
       startSession(() => client.register(input)),
     signOut,
+    signOutOthers,
     deleteAccount,
     retry,
   };

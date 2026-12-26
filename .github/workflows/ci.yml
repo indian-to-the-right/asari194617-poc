@@ -26,6 +26,9 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Verify database backup handling
+        working-directory: .
+        run: bash deploy/tests/backups.sh
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.3"
@@ -35,7 +38,11 @@ jobs:
       - run: uv sync --locked
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
+      - name: Verify rollback and retry after a failed API switch
+        run: bash ../deploy/tests/rollback.sh
       - run: uv run --no-sync pytest --cov=app --cov-report=term-missing --cov-fail-under=80
+        env:
+          EXPECTED_TEST_DATABASE: sqlite
 
   mobile:
     name: mobile
@@ -53,6 +60,7 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: mobile/package-lock.json
+      - run: node --test ../.github/scripts/check-testflight-api.test.mjs
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
@@ -104,12 +112,15 @@ jobs:
       - name: Run the API suite on MariaDB
         working-directory: api
         env:
+          EXPECTED_TEST_DATABASE: mariadb
           TEST_DATABASE_URL: mysql+pymysql://geek:ci-app-password@127.0.0.1:${{ job.services.mariadb.ports['3306'] }}/yorimichi_test?charset=utf8mb4
           TEST_MIGRATION_DATABASE_URL: mysql+pymysql://geek:ci-app-password@127.0.0.1:${{ job.services.mariadb.ports['3306'] }}/yorimichi_migration?charset=utf8mb4
         run: |
           set -euo pipefail
           uv sync --locked
           uv run --no-sync pytest
+      - name: Verify production Compose deployment checks
+        run: bash deploy/tests/compose-preflight.sh
       - name: Build the API container
         run: docker build --tag geek-poc-api:ci ./api
       - name: Migrate, seed, and start the API container
@@ -161,10 +172,69 @@ jobs:
         if: always()
         run: docker rm -f geek-poc-api-ci >/dev/null 2>&1 || true
 
+  publish-api:
+    name: publish-api
+    if: github.repository == 'indian-to-the-right/asari194617-poc' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [api, mobile, mariadb]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build and publish the API image
+        id: image
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ || "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "::error::The checked-out revision does not match this workflow run."
+            exit 1
+          fi
+
+          state="$(mktemp -d "$RUNNER_TEMP/publish-api.XXXXXX")"
+          trap 'rm -rf -- "$state"' EXIT
+          export DOCKER_CONFIG="$state/docker"
+          mkdir "$DOCKER_CONFIG"
+
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+
+          docker buildx build --platform linux/amd64 --push \
+            --tag "ghcr.io/indian-to-the-right/yorimichi-ride-api:$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --metadata-file "$state/image.json" ./api
+
+          digest="$(jq -er '."containerimage.digest" | select(type == "string" and test("^sha256:[0-9a-f]{64}$"))' "$state/image.json")"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Record the published image digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Buildx did not report a valid manifest digest."
+            exit 1
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            --raw-field context=api-image \
+            --raw-field state=success \
+            --raw-field description="$DIGEST" \
+            --raw-field target_url="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
+            --silent
+
   deploy-ready:
     name: deploy-ready
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: [api, mobile, mariadb]
+    needs: [publish-api]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
