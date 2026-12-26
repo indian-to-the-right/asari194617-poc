@@ -43,6 +43,23 @@ type WorkspaceProps = Omit<
   refreshing: boolean;
 };
 
+function createDrawerDrag(setExpanded: (expanded: boolean) => void) {
+  let distanceAtCapture = 0;
+  return PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, { dx, dy }) => {
+      const vertical = Math.abs(dy);
+      if (vertical <= 16 || vertical <= Math.abs(dx)) return false;
+      distanceAtCapture = dy;
+      return true;
+    },
+    onPanResponderRelease: (_, { dy }) => {
+      // PanResponder resets displacement when it takes over an existing press.
+      const distance = distanceAtCapture + dy;
+      if (Math.abs(distance) > 16) setExpanded(distance < 0);
+    },
+  });
+}
+
 export function MapWorkspace({
   drawerTitle,
   drawerSummary,
@@ -77,18 +94,7 @@ export function MapWorkspace({
     left: sidePadding,
     right: sidePadding,
   };
-  const drawerDrag = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, gesture) =>
-          Math.abs(gesture.dy) > 10 &&
-          Math.abs(gesture.dy) > Math.abs(gesture.dx),
-        onPanResponderRelease: (_, gesture) => {
-          if (Math.abs(gesture.dy) > 16) setExpanded(gesture.dy < 0);
-        },
-      }),
-    [],
-  );
+  const drawerDrag = useMemo(() => createDrawerDrag(setExpanded), []);
 
   function centerOnLocation() {
     setCenterRequest((previous) => previous + 1);
@@ -213,45 +219,46 @@ export function MapWorkspace({
             },
           ]}
         >
-          <Pressable
-            {...drawerDrag.panHandlers}
-            accessibilityRole="button"
-            accessibilityState={{ expanded }}
-            aria-expanded={expanded}
-            accessibilityLabel={`${drawerTitle}。${drawerSummary ? `${drawerSummary}。` : ''}${expanded ? '地図の情報を閉じる' : '地図の情報を開く'}`}
-            testID="map-drawer-toggle"
-            onFocus={() => setDrawerFocused(true)}
-            onBlur={() => setDrawerFocused(false)}
-            onPress={() => setExpanded(!expanded)}
-            style={({ pressed }) => [
-              styles.sheetHeader,
-              {
-                backgroundColor:
-                  pressed || drawerFocused
-                    ? colors.surfaceSubtle
-                    : colors.surface,
-                paddingHorizontal: spacing.lg,
-                paddingTop: spacing.sm,
-                paddingBottom: spacing.md,
-                gap: spacing.xs,
-              },
-            ]}
-          >
-            <View
-              style={[styles.handle, { backgroundColor: colors.mutedText }]}
-            />
-            <View style={[styles.summaryRow, { gap: spacing.md }]}>
-              <View style={styles.summaryText}>
-                <ThemedText variant="subheading">{drawerTitle}</ThemedText>
-                {drawerSummary ? (
-                  <ThemedText tone="muted" variant="small">
-                    {drawerSummary}
-                  </ThemedText>
-                ) : null}
+          <View {...drawerDrag.panHandlers}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded }}
+              aria-expanded={expanded}
+              accessibilityLabel={`${drawerTitle}。${drawerSummary ? `${drawerSummary}。` : ''}${expanded ? '地図の情報を閉じる' : '地図の情報を開く'}`}
+              testID="map-drawer-toggle"
+              onFocus={() => setDrawerFocused(true)}
+              onBlur={() => setDrawerFocused(false)}
+              onPress={() => setExpanded(!expanded)}
+              style={({ pressed }) => [
+                styles.sheetHeader,
+                {
+                  backgroundColor:
+                    pressed || drawerFocused
+                      ? colors.surfaceSubtle
+                      : colors.surface,
+                  paddingHorizontal: spacing.lg,
+                  paddingTop: spacing.sm,
+                  paddingBottom: spacing.md,
+                  gap: spacing.xs,
+                },
+              ]}
+            >
+              <View
+                style={[styles.handle, { backgroundColor: colors.mutedText }]}
+              />
+              <View style={[styles.summaryRow, { gap: spacing.md }]}>
+                <View style={styles.summaryText}>
+                  <ThemedText variant="subheading">{drawerTitle}</ThemedText>
+                  {drawerSummary ? (
+                    <ThemedText tone="muted" variant="small">
+                      {drawerSummary}
+                    </ThemedText>
+                  ) : null}
+                </View>
+                <DrawerIcon color={colors.mutedText} size={21} />
               </View>
-              <DrawerIcon color={colors.mutedText} size={21} />
-            </View>
-          </Pressable>
+            </Pressable>
+          </View>
           {expanded ? (
             <ScrollView
               {...scrollRefresh}
