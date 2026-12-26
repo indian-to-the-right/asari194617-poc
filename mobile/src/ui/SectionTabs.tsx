@@ -26,7 +26,7 @@ export function SectionTabs<Value extends string>({
           <Pressable
             key={value}
             accessibilityRole="tab"
-            accessibilityState={{ selected: active }}
+            aria-selected={active}
             onPress={() => onSelect(value)}
             style={[
               styles.tab,

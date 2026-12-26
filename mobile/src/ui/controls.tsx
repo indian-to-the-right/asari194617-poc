@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -169,7 +170,7 @@ type ChipProps = Pick<ControlProps, 'label' | 'style' | 'testID'> & {
 
 export function Chip({
   label,
-  selected = false,
+  selected,
   onPress,
   icon,
   style,
@@ -215,6 +216,7 @@ export function Chip({
       accessibilityLabel={label}
       accessibilityRole="button"
       accessibilityState={{ selected }}
+      aria-pressed={Platform.OS === 'web' ? selected : undefined}
       onBlur={() => setFocused(false)}
       onFocus={() => setFocused(true)}
       onPress={onPress}

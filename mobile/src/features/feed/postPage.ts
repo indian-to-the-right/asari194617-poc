@@ -19,9 +19,7 @@ type PageAction =
   | { type: 'cancel' }
   | { type: 'loaded'; results: Post[]; direction: PageDirection }
   | { type: 'failed'; message: string; phase: LoadPhase }
-  | { type: 'prepend'; post: Post }
-  | { type: 'remove'; id: number }
-  | { type: 'like'; id: number; liked: boolean };
+  | { type: 'prepend'; post: Post };
 
 export const initialPage: PostPage = {
   posts: [],
@@ -119,29 +117,6 @@ export function updatePostPage(page: PostPage, action: PageAction): PostPage {
           action.post,
           ...page.posts.filter((post) => post.id !== action.post.id),
         ],
-      };
-    case 'remove':
-      return {
-        ...page,
-        phase: 'idle',
-        posts: page.posts.filter((post) => post.id !== action.id),
-      };
-    case 'like':
-      return {
-        ...page,
-        phase: 'idle',
-        posts: page.posts.map((post) =>
-          post.id === action.id && post.liked !== action.liked
-            ? {
-                ...post,
-                liked: action.liked,
-                like_count: Math.max(
-                  0,
-                  post.like_count + (action.liked ? 1 : -1),
-                ),
-              }
-            : post,
-        ),
       };
   }
 }

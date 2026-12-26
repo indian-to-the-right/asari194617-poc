@@ -126,7 +126,15 @@ export function PostCard({
           }
           label={own ? 'この投稿を削除する' : 'この投稿を報告する'}
           onPress={() =>
-            onAction({ kind: own ? 'delete' : 'report', id: post.id })
+            onAction(
+              own
+                ? { kind: 'delete', id: post.id }
+                : {
+                    kind: 'report',
+                    id: post.id,
+                    author: post.author.display_name,
+                  },
+            )
           }
           variant="plain"
         />
