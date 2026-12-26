@@ -32,6 +32,7 @@ import { useDraftRecovery } from './DraftProvider';
 import { NearbySpots } from './NearbySpots';
 import { PostCard } from './PostCard';
 import { PostDialog, type PostAction } from './PostDialog';
+import { initialPage } from './postPage';
 import { usePosts } from './usePosts';
 
 const styles = StyleSheet.create({
@@ -82,13 +83,17 @@ function Posts({
         : undefined,
     [location.coordinates, nearbySelected],
   );
-  const ready = active && (!nearbySelected || nearby !== undefined);
-  const { page, loadMore, retry, prepend, remove, setLiked } = usePosts(
-    spotId,
-    token,
-    false,
-    { active: ready, nearby },
-  );
+  const locationRequired = nearbySelected && !nearby;
+  const ready = active && !locationRequired;
+  const {
+    page: postPage,
+    loadMore,
+    retry,
+    prepend,
+    remove,
+    setLiked,
+  } = usePosts(spotId, token, false, { active: ready, nearby });
+  const page = locationRequired ? initialPage : postPage;
   const lastRevision = useRef(refreshRevision);
   useEffect(() => {
     if (lastRevision.current === refreshRevision) return;
@@ -195,7 +200,6 @@ function Posts({
       onPress={() => open({ kind: 'compose', spotId, spotName })}
     />
   );
-  const locationRequired = nearbySelected && !nearby;
   const empty = locationRequired ? (
     <State
       actionLabel="現在地を使う"
