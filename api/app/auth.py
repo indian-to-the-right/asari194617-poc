@@ -379,6 +379,29 @@ def logout(credentials: Credentials, db: Database) -> None:
         db.commit()
 
 
+@router.post("/auth/logout-others", status_code=status.HTTP_204_NO_CONTENT)
+def logout_others(credentials: Credentials, db: Database) -> None:
+    if credentials is None:
+        raise unauthorized()
+
+    # Validate and lock the calling session until its siblings have been removed.
+    digest = token_digest(credentials.credentials)
+    user_id = db.scalar(
+        select(SessionToken.user_id)
+        .where(SessionToken.token_hash == digest, SessionToken.expires_at > utcnow())
+        .with_for_update()
+    )
+    if user_id is None:
+        raise unauthorized("Invalid or expired session")
+    db.execute(
+        delete(SessionToken).where(
+            SessionToken.user_id == user_id,
+            SessionToken.token_hash != digest,
+        )
+    )
+    db.commit()
+
+
 @router.get("/me")
 def me(user: Annotated[User, Depends(current_user)]) -> AccountPublic:
     return AccountPublic.for_user(user)
