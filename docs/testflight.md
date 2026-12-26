@@ -2,25 +2,42 @@
 
 「よりみちライド」のiOSバンドルIDは `com.asari194617.geekpoc` です。配布には、App Store Connectの内部テスターグループを使います。
 
+## 本番 API との互換性を確認する
+
+配布対象のコミットが必要とする機能は [mobile/api-requirements.json](../mobile/api-requirements.json) に宣言します。API が互換性を維持する機能は `GET /v1/capabilities` が返します。必須機能を追加するときはアプリ側の宣言と API の応答を更新します。互換性のない変更では機能名のバージョンを上げ、旧版への対応が続く間だけ旧名も返します。
+
+TestFlight は対象 SHA の宣言を読み、稼働中の API がすべての必須機能に対応しているか、`/healthz` と iOS の関連ドメイン設定が正常かを確認します。互換性のある後続版でも配布できます。15秒間隔で最大25回確認しても条件を満たせなければ、理由を表示してアップロード前に停止します。機能の宣言がない過去のコミットも停止対象です。API の更新や設定反映を確認してから再実行してください。
+
+この検査ではメールを送信せず、外部サービスの実際の動作までは確認しません。[メール認証の確認手順](auth-operations.md) も参照してください。
+
 ## 初回だけ設定する
 
 1. 登録済みの明示的なApp ID `com.asari194617.geekpoc` と、App Store ConnectのiOSアプリ「よりみちライド」（Apple ID `6852307314`）を使います。App IDでAssociated Domainsを有効にします。 [App Store Connectのアプリ情報](https://appstoreconnect.apple.com/apps/6852307314/distribution)
-2. App Store Connectで、プロビジョニングとクラウド署名、ビルドのアップロードに必要な権限を持つチームAPIキーを用意します。Issuer ID、Key ID、ダウンロードした `.p8` をGitHubの `testflight` 環境に登録します。環境で許可するブランチは `main` に限ります。 [Appleのクラウド署名手順](https://developer.apple.com/videos/play/wwdc2021/10204/)・[AppleのAPIキーの手順](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api)
-3. iOSバンドルIDとMaps SDK for iOSに制限したGoogle Mapsのキーを、同じGitHub環境に登録します。APIの既定値は `https://api.geek-poc.asari194617.com` です。
-4. App Store Connectの「TestFlight」で、配布する内部テスターグループの自動配布を有効にします。 [Appleの内部テスター向け手順](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers)
+2. チームでAPIをまだ利用できない場合は、Account HolderがApp Store Connectでアクセスを申請します。利用可能になったら、App Manager権限のチームAPIキーをビルドのアップロードと内部グループへの割り当てに使います。Issuer ID、Key ID、ダウンロードした `.p8` をGitHubの `testflight` 環境に登録します。環境で許可するブランチは `main` に限ります。 [APIアクセスの申請](https://appstoreconnect.apple.com/access/integrations/api)・[AppleのAPIキーの手順](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api)
+3. Apple Distribution証明書と、Associated Domainsを有効にした `com.asari194617.geekpoc` 用のApp Storeプロファイルを用意します。証明書の秘密鍵をパスワード付き `.p12` に書き出し、プロファイルと合わせて同じGitHub環境に登録します。証明書の更新時は、新しい証明書を選んでプロファイルも更新します。 [AppleのApp Storeプロファイル作成手順](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile)・[GitHubランナーでの署名設定](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)
+4. iOSバンドルIDとMaps SDK for iOSに制限したGoogle Mapsのキーを、同じGitHub環境に登録します。APIの既定値は `https://api.geek-poc.asari194617.com` です。
+5. App Store Connectの「TestFlight」で、既存の「よりみちライド内部テスト」を開き、ブラウザーのアドレスに表示されるグループIDを控えます。 [Appleのビルド割り当て手順](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-testers-to-builds/)
 
 | GitHubでの種類 | 名前 | 設定する値 |
 | --- | --- | --- |
 | 環境変数 | `ASC_API_KEY_ID` | App Store ConnectのKey ID |
 | 環境変数 | `ASC_ISSUER_ID` | App Store ConnectのIssuer ID |
+| 環境変数 | `ASC_APP_ID` | App Store ConnectのApple ID `6852307314` |
+| 環境変数 | `ASC_BETA_GROUP_ID` | 「よりみちライド内部テスト」のグループID |
 | 環境シークレット | `ASC_API_KEY` | `.p8` のファイル全体 |
+| 環境シークレット | `IOS_DISTRIBUTION_P12` | 配布証明書と秘密鍵を含む `.p12` をBase64で表した値 |
+| 環境シークレット | `IOS_DISTRIBUTION_P12_PASSWORD` | `.p12` の書き出しパスワード |
+| 環境シークレット | `IOS_APP_STORE_PROFILE` | App Store用の `.mobileprovision` をBase64で表した値 |
 | 環境シークレット | `GOOGLE_MAPS_IOS_API_KEY` | バンドルIDとMaps SDK for iOSに制限したキー |
 
 ## ビルドを送る
 
+認証方式を切り替える場合は、[既存テスターへの事前案内と復旧手順](auth-operations.md#パスワード版から移行する)を確認します。旧版の利用者にも招待時の連絡経路で知らせてください。
+
 1. `main` にマージした配布対象コミットにタグを付け、GitHubのReleasesから公開します。プレリリースの公開でも `TestFlight` が起動します。 [GitHubのReleaseイベント](https://docs.github.com/ja/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
 2. 公開イベントを受けたジョブが `main` 上の配布処理を起動します。配布処理は公開済みタグとコミットを照合し、そのコミットを対象に `main` のCIで `api`、`mobile`、`mariadb` が成功したことを確認します。本番APIの稼働とiOSの関連ドメイン設定も確認します。手動で配布するときは、Actionsの `TestFlight` で `main` を選び、入力欄を空のまま `Run workflow` を押します。
-3. GitHubの `macos-latest` ランナーでExpo PrebuildとCocoaPodsを実行し、XcodeでiOSアプリをアーカイブします。ワークフローの実行番号と再実行回数からビルド番号を付け、Xcodeが内部テスト専用としてApp Store Connectにアップロードします。Appleの処理が終わると、自動配布を設定した内部テスターグループに届きます。App Store Connectの「TestFlight」でビルド番号と配布先を照合できます。
+3. GitHubの `macos-latest` ランナーでExpo PrebuildとCocoaPodsを実行し、一時キーチェーンに配布証明書を取り込みます。Xcodeは登録したプロファイルでiOSアプリを署名し、ワークフローの実行番号と再実行回数から付けたビルド番号で、内部テスト専用としてApp Store Connectにアップロードします。
+4. ワークフローはAppleの処理を最大20分待ち、同じアプリのバージョンとビルド番号を照合して、指定した内部グループに追加します。Appleの処理に時間がかかってワークフローが終了した場合は、App Store Connectから同じビルドをそのグループに追加できます。 [Appleのビルド割り当てAPI](https://developer.apple.com/documentation/appstoreconnectapi/post-v1-betagroups-_id_-relationships-builds)
 
 ## iPhoneで確認する
 
@@ -28,4 +45,4 @@
 
 ## Xcodeからアップロードする
 
-手動で配布する場合は、CIを通過した `main` をMacでチェックアウトします。XcodeのSettings → Apple Accountsで、対象チームのApple Accountにサインインします。`mobile/` で `GOOGLE_MAPS_IOS_API_KEY` を環境変数に設定し、`npm ci` と `npx expo prebuild --platform ios` を実行します。`ios/` に生成された `.xcworkspace` を開き、Signing & Capabilitiesで対象チームとバンドルIDを確認します。Generalで最新の配布済み番号より大きいビルド番号を設定し、Product → Archiveでアーカイブします。Organizerの「Distribute App」で「TestFlight Internal Only」を選びます。Appleの処理後は上記と同じ手順で配布します。 [AppleのXcode配布手順](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
+手動で配布する場合は、CIを通過した `main` をMacでチェックアウトします。XcodeのSettings → Apple Accountsで、対象チームのApple Accountにサインインします。`mobile/` で `GOOGLE_MAPS_IOS_API_KEY` を環境変数に設定し、`npm ci` と `npx expo prebuild --platform ios` を実行します。`ios/` に生成された `.xcworkspace` を開き、Signing & Capabilitiesで対象チームとバンドルIDを確認します。Generalで最新の配布済み番号より大きいビルド番号を設定し、Product → Archiveでアーカイブします。Organizerの「Distribute App」で「TestFlight Internal Only」を選びます。Appleの処理後にApp Store Connectを開き、ビルドを「よりみちライド内部テスト」に追加します。 [AppleのXcode配布手順](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
