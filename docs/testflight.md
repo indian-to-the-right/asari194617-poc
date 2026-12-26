@@ -24,6 +24,8 @@
 
 ## ビルドを送る
 
+認証方式を切り替える場合は、[既存テスターへの事前案内と復旧手順](auth-operations.md#パスワード版から移行する)を確認します。旧版の利用者にも招待時の連絡経路で知らせてください。
+
 1. `main` にマージした配布対象コミットにタグを付け、GitHubのReleasesから公開します。プレリリースの公開でも `TestFlight` が起動します。 [GitHubのReleaseイベント](https://docs.github.com/ja/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
 2. 公開イベントを受けたジョブが `main` 上の配布処理を起動します。配布処理は公開済みタグとコミットを照合し、そのコミットを対象に `main` のCIで `api`、`mobile`、`mariadb` が成功したことを確認します。本番APIの稼働とiOSの関連ドメイン設定も確認します。手動で配布するときは、Actionsの `TestFlight` で `main` を選び、入力欄を空のまま `Run workflow` を押します。
 3. GitHubの `macos-latest` ランナーでExpo PrebuildとCocoaPodsを実行し、一時キーチェーンに配布証明書を取り込みます。Xcodeは登録したプロファイルでiOSアプリを署名し、ワークフローの実行番号と再実行回数から付けたビルド番号で、内部テスト専用としてApp Store Connectにアップロードします。
