@@ -1,5 +1,7 @@
 import base64
 import hmac
+import json
+import re
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -42,12 +44,16 @@ def configure_maps(client):
     client.app.dependency_overrides.pop(get_settings, None)
 
 
-def test_signed_url(client, auth_header, spot_id, configure_maps):
+def test_signed_url(client, auth_header, spot_id, configure_maps, caplog):
     configure_maps()
 
     response = client.get("/v1/maps/static", params={"spot_id": spot_id}, headers=auth_header)
 
     assert response.status_code == 200
+    assert re.fullmatch("[a-f0-9]{32}", response.headers["X-Request-ID"])
+    assert "maps.googleapis.com" not in caplog.text
+    assert "test-maps-key" not in caplog.text
+    assert "37.779012" not in caplog.text
     assert response.headers["cache-control"] == "private, no-store"
     url = urlsplit(response.json()["url"])
     assert (url.scheme, url.netloc, url.path) == (
@@ -78,20 +84,56 @@ def test_dark_map(client, auth_header, spot_id, configure_maps):
 
 
 @pytest.mark.parametrize(
-    ("key", "secret"),
+    ("key", "secret", "reason"),
     [
-        (None, ENCODED_SECRET),
-        ("test-maps-key", None),
-        ("test-maps-key", "%%%%%%"),
-        ("test-maps-key", "AA"),
+        (None, ENCODED_SECRET, "maps_config_missing"),
+        ("test-maps-key", None, "maps_config_missing"),
+        ("test-maps-key", "%%%%%%", "maps_signing_secret_invalid"),
+        ("test-maps-key", "AA", "maps_signing_secret_invalid"),
     ],
 )
-def test_unavailable_map(client, auth_header, spot_id, configure_maps, key, secret):
+def test_unavailable_map(client, auth_header, spot_id, configure_maps, key, secret, reason, caplog):
     configure_maps(key=key, secret=secret)
-    response = client.get("/v1/maps/static", params={"spot_id": spot_id}, headers=auth_header)
+    request_id = "abcd" * 8
+    response = client.get(
+        "/v1/maps/static",
+        params={"spot_id": spot_id, "extra": "private-query"},
+        headers={**auth_header, "X-Request-ID": request_id},
+    )
 
     assert response.status_code == 503
     assert response.json() == {"detail": "Map images are unavailable"}
+    assert response.headers["X-Request-ID"] == request_id
+    [entry] = [json.loads(r.message) for r in caplog.records if r.name == "app.main"]
+    assert entry.pop("duration_ms") >= 0
+    assert entry == {"request_id": request_id, "status": 503, "reason": reason}
+    for value in (
+        auth_header["Authorization"].split()[1],
+        "spot_id",
+        "private-query",
+        "test-maps-key",
+        ENCODED_SECRET,
+        "maps.googleapis.com",
+        "37.779012",
+        "138.815099",
+    ):
+        assert value not in caplog.text
+
+
+def test_invalid_request_id_is_replaced(client, auth_header, spot_id, caplog):
+    ids = set()
+    for _ in range(2):
+        response = client.get(
+            "/v1/maps/static",
+            params={"spot_id": spot_id},
+            headers={**auth_header, "X-Request-ID": "sensitive-client-value"},
+        )
+        request_id = response.headers["X-Request-ID"]
+        assert re.fullmatch("[a-f0-9]{32}", request_id)
+        assert request_id in caplog.text
+        ids.add(request_id)
+    assert len(ids) == 2
+    assert "sensitive-client-value" not in caplog.text
 
 
 def test_map_requires_account_and_known_spot(client, auth_header, spot_id, configure_maps):
