@@ -7,19 +7,21 @@
 1. 登録済みの明示的なApp ID `com.asari194617.geekpoc` と、App Store ConnectのiOSアプリ「よりみちライド」（Apple ID `6852307314`）を使います。 [App Store Connectのアプリ情報](https://appstoreconnect.apple.com/apps/6852307314/distribution)
 2. Expoで `yorimichi-ride` のプロジェクトを作成し、プロジェクトIDを控えます。ローカルでNode.js 24を使い、`mobile/` で `EXPO_PROJECT_ID` を設定してから、`npx eas-cli@28.5.0 login` と `npx eas-cli@28.5.0 credentials --platform ios` を実行します。配布用証明書、プロビジョニングプロファイル、提出用のApp Store Connect APIキーをExpoプロジェクトに紐付けます。 [Expoの署名権限](https://docs.expo.dev/app-signing/apple-developer-program-roles-and-permissions/)・[Expo Submitの設定](https://docs.expo.dev/submit/ios/)
 3. Expoの `production` 環境に、`EXPO_PROJECT_ID` と、iOSバンドルIDに制限した `GOOGLE_MAPS_IOS_API_KEY` を設定します。Expoの設定を解決する時点でキーを参照できるよう、Mapsキーの可視性は `sensitive` に設定します。APIの既定値は `https://api.geek-poc.asari194617.com` です。 [Expoの環境変数](https://docs.expo.dev/eas/environment-variables/)
-4. GitHubの `testflight` 環境を作り、デプロイできるブランチを `main` に制限します。
+4. GitHubの `testflight` 環境で、デプロイできるブランチを `main` に制限します。先にXcodeから配布したことがある場合は、EASのiOSリモートビルド番号をApp Store Connectに登録済みの最新番号と揃えます。 [EASのビルド番号の管理](https://docs.expo.dev/build-reference/app-versions/)
+5. App Store Connectの「TestFlight」で、配布する内部テスターグループの自動配布を有効にします。 [Appleの内部テスター向け手順](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers)
 
 | GitHubでの種類 | 名前 | 設定する値 |
 | --- | --- | --- |
 | 環境変数 | `EXPO_PROJECT_ID` | ExpoのプロジェクトID |
+| 環境変数 | `EXPO_OWNER` | Expoのプロジェクト所有者。既定のアカウントで解決できる場合は省略できます |
 | 環境変数 | `ASC_APP_ID` | `6852307314` |
 | 環境シークレット | `EXPO_TOKEN` | 対象プロジェクトのビルドと提出に使うExpoアクセストークン |
 
 ## ビルドを送る
 
-1. `main` へのマージ後にGitHubの `CI` を確認します。`api`、`mobile`、`mariadb` が成功し、本番APIの `/healthz` が `{"status":"ok"}` を返したら、Actionsの `TestFlight` で `main` を選び、`Run workflow` を押します。
-2. ワークフローが同じコミットのCIを確認し、EASの `testflight` プロファイルでiOSアプリをビルドします。EASがビルド番号を増やし、完成したビルドのIDを指定してApp Store Connectにアップロードします。
-3. Appleの処理後にApp Store Connectで対象アプリの「TestFlight」を開きます。表示されたビルド番号を照合し、内部テスターグループに追加します。テスターは招待からTestFlightアプリを開きます。 [Appleの内部テスター向け手順](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers)
+1. `main` にマージした配布対象コミットにタグを付け、GitHubのReleasesから公開します。プレリリースの公開でも `TestFlight` が起動します。 [GitHubのReleaseイベント](https://docs.github.com/ja/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
+2. 公開イベントを受けたジョブが `main` 上の配布処理を起動します。配布処理は公開済みタグとコミットを照合し、そのコミットを対象に `main` のCIで `api`、`mobile`、`mariadb` が成功したことを確認します。本番APIの稼働とiOSの関連ドメイン設定も確認します。手動で配布するときは、Actionsの `TestFlight` で `main` を選び、入力欄を空のまま `Run workflow` を押します。
+3. EASは確認済みのコミットをビルドし、ビルド番号を増やしてApp Store Connectにアップロードします。Appleの処理が終わると、自動配布を設定した内部テスターグループに届きます。App Store Connectの「TestFlight」でビルド番号と配布先を照合できます。
 
 ## iPhoneで確認する
 

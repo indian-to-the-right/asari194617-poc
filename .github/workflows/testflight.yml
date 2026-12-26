@@ -1,50 +1,143 @@
 name: TestFlight
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      release_id:
+        description: Published release ID. Leave blank to build the selected main commit.
+        type: string
+      release_sha:
+        description: Commit SHA from the release event. Leave blank for a manual main build.
+        type: string
 
 permissions: {}
 
-concurrency:
-  group: testflight-ios
-  cancel-in-progress: false
-
 jobs:
-  verify:
-    name: Verify main and the production API
-    if: github.ref == 'refs/heads/main'
+  dispatch-release:
+    name: Dispatch the published release from main
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: |
+          set -euo pipefail
+          gh workflow run testflight.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            --raw-field "release_id=$RELEASE_ID" --raw-field "release_sha=$GITHUB_SHA"
+
+  verify:
+    name: Verify the revision, main CI, and the production API
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      commit: ${{ steps.revision.outputs.commit }}
     permissions:
       actions: read
+      contents: read
     steps:
-      - name: Verify CI passed for this commit
+      - name: Resolve the exact commit to build
+        id: revision
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
         run: |
-          run_id="$(gh api --method GET "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -F per_page=1 |
-            jq -r --arg sha "$GITHUB_SHA" '.workflow_runs[0] | select(.head_sha == $sha) | .id')"
-          if [[ -z "$run_id" ]]; then
-            echo "::error::No main CI run exists for $GITHUB_SHA."
+          set -euo pipefail
+          commit="$GITHUB_SHA"
+          if [[ -n "$RELEASE_ID" || -n "$RELEASE_SHA" ]]; then
+            if ! [[ "$RELEASE_ID" =~ ^[0-9]+$ && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Enter a release ID and its commit SHA together."
+              exit 1
+            fi
+            tag="$(gh api "/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" |
+              jq -er 'select(.draft == false and .published_at != null) | .tag_name')"
+            ref="refs/tags/$tag"
+            git check-ref-format "$ref"
+            tag_commit="$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
+              "$ref" "$ref^{}" | awk -v ref="$ref" '
+              $2 == ref { direct = $1 }
+              $2 == ref "^{}" { peeled = $1 }
+              END { print peeled ? peeled : direct }
+            ')"
+            if [[ "$tag_commit" != "$RELEASE_SHA" ]]; then
+              echo "::error::The published tag no longer points to the release event commit."
+              exit 1
+            fi
+            commit="$RELEASE_SHA"
+          fi
+          if ! gh api "/repos/$GITHUB_REPOSITORY/compare/$commit...$GITHUB_SHA" |
+            jq -e '.status == "ahead" or .status == "identical"' >/dev/null; then
+            echo "::error::The selected commit must be in the history of main."
             exit 1
           fi
+          echo "commit=$commit" >>"$GITHUB_OUTPUT"
 
-          jobs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100")"
+      - name: Wait for main CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.revision.outputs.commit }}
+        run: |
+          set -euo pipefail
+          for poll in {1..41}; do
+            run="$(gh api --method GET "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+              -f branch=main -f event=push -f head_sha="$COMMIT" -F per_page=1 |
+              jq -c --arg sha "$COMMIT" --arg repo "$GITHUB_REPOSITORY" '
+                .workflow_runs[0] |
+                select(.head_sha == $sha and .head_branch == "main" and
+                       .head_repository.full_name == $repo and .event == "push")
+              ')"
+            if [[ -n "$run" && "$(jq -r '.status' <<<"$run")" == 'completed' ]]; then
+              if ! jq -e '.conclusion == "success"' <<<"$run" >/dev/null; then
+                echo "::error::Main CI failed for $COMMIT."
+                exit 1
+              fi
+              break
+            fi
+            if [[ "$poll" == 41 ]]; then
+              echo "::error::Main CI for $COMMIT did not finish in time."
+              exit 1
+            fi
+            sleep 30
+          done
+
+          run_attempt="$(jq -er '"\(.id)/attempts/\(.run_attempt)"' <<<"$run")"
+          jobs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_attempt/jobs?per_page=100")"
           for required in api mobile mariadb; do
             if ! jq -e --arg required "$required" \
               'any(.jobs[]; .name == $required and .conclusion == "success")' \
               <<<"$jobs" >/dev/null; then
-              echo "::error::The $required job must pass for $GITHUB_SHA."
+              echo "::error::The $required job must pass for $COMMIT."
               exit 1
             fi
           done
 
-      - name: Check the production API
+      - name: Wait for the production API and iOS association
         run: |
-          curl --fail --silent --show-error --retry 3 --max-time 10 \
-            https://api.geek-poc.asari194617.com/healthz |
-            jq -e '.status == "ok"'
+          set -euo pipefail
+          api=https://api.geek-poc.asari194617.com
+          app=5598D77RL9.com.asari194617.geekpoc
+          for poll in {1..25}; do
+            if curl --fail --silent --show-error --max-time 5 "$api/healthz" |
+              jq -e '.status == "ok"' >/dev/null &&
+              curl --fail --silent --show-error --max-time 5 "$api/.well-known/apple-app-site-association" |
+              jq -e --arg app "$app" '
+                (.webcredentials.apps | index($app) != null) and
+                any(.applinks.details[]; (.appIDs | index($app) != null) and
+                  any(.components[]; .["/"] == "/auth/verify"))
+              ' >/dev/null; then
+              exit 0
+            fi
+            if [[ "$poll" != 25 ]]; then sleep 15; fi
+          done
+          echo "::error::The production API or iOS association is unavailable."
+          exit 1
 
   upload:
     name: Upload iOS build to TestFlight
@@ -52,12 +145,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     environment: testflight
+    concurrency:
+      group: testflight-ios
+      cancel-in-progress: false
     permissions:
       contents: read
     defaults:
       run:
         working-directory: mobile
     env:
+      EXPO_OWNER: ${{ vars.EXPO_OWNER }}
       EXPO_PROJECT_ID: ${{ vars.EXPO_PROJECT_ID }}
       ASC_APP_ID: ${{ vars.ASC_APP_ID }}
     steps:
@@ -75,6 +172,7 @@ jobs:
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
