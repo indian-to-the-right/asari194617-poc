@@ -1,29 +1,19 @@
-import { useFocusEffect } from 'expo-router';
 import { RefreshCw } from 'lucide-react-native';
-import { useCallback, useRef, useState } from 'react';
 import { RefreshControl } from 'react-native';
 
-import { api, messageForError, type Spot } from '../../api';
 import { useSession } from '../../session';
 import {
   Button,
-  Card,
   IconButton,
   Screen,
   ScreenHeader,
   State,
-  ThemedText,
   useTheme,
 } from '../../ui';
 import { SpotCard } from '../discover/SpotCard';
-import { nextSpotCursor, type SpotCursor } from '../discover/spotPage';
+import { useSavedSpots } from '../discover/useSpotSearch';
 
 const edges = ['top', 'left', 'right'] as const;
-const pageSize = 20;
-
-type LoadAction = 'initial' | 'refresh' | 'more';
-
-type Results = { token: string; spots: Spot[]; nextCursor: SpotCursor | null };
 
 type SavedScreenProps = {
   onOpenSpot: (id: number) => void;
@@ -36,100 +26,18 @@ export function SavedScreen({
 }: SavedScreenProps) {
   const { restoreError, retry, status, token } = useSession();
   const { colors } = useTheme();
-  const [result, setResult] = useState<Results | null>(null);
-  const [loading, setLoading] = useState<LoadAction | null>('initial');
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [removeError, setRemoveError] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<number | null>(null);
-  const request = useRef<AbortController | null>(null);
-  const mutation = useRef(false);
-  const current = result?.token === token ? result : null;
-  const spots = current?.spots ?? [];
-
-  const load = useCallback(
-    async (action: LoadAction, cursor: SpotCursor | null = null) => {
-      if (!token || mutation.current || (request.current && action === 'more'))
-        return;
-      request.current?.abort();
-      const controller = new AbortController();
-      request.current = controller;
-      setLoading(action);
-      setLoadError(null);
-      setRemoveError(null);
-      try {
-        const page = await api.listSpots(
-          { saved: true, limit: pageSize, ...cursor },
-          token,
-          controller.signal,
-        );
-        if (!controller.signal.aborted) {
-          setResult((previous) => {
-            const earlier =
-              action === 'more' && previous?.token === token
-                ? previous.spots
-                : [];
-            const ids = new Set(earlier.map((spot) => spot.id));
-            return {
-              token,
-              spots: [...earlier, ...page.filter((spot) => !ids.has(spot.id))],
-              nextCursor: nextSpotCursor(page, pageSize),
-            };
-          });
-        }
-      } catch (caught) {
-        if (!controller.signal.aborted) {
-          setLoadError(
-            messageForError(caught, '保存したスポットを読み込めませんでした。'),
-          );
-        }
-      } finally {
-        if (request.current === controller) {
-          request.current = null;
-          setLoading(null);
-        }
-      }
-    },
-    [token],
-  );
-
-  useFocusEffect(
-    useCallback(() => {
-      void load('initial');
-      return () => {
-        request.current?.abort();
-        request.current = null;
-      };
-    }, [load]),
-  );
-
-  async function remove(id: number) {
-    if (!token || request.current || mutation.current) return;
-    mutation.current = true;
-    setRemoving(id);
-    setRemoveError(null);
-    try {
-      await api.setFavorite(id, false, token);
-      setResult((previous) =>
-        previous?.token === token
-          ? {
-              ...previous,
-              spots: previous.spots.filter((spot) => spot.id !== id),
-            }
-          : previous,
-      );
-    } catch (caught) {
-      setRemoveError(messageForError(caught, '保存を取り消せませんでした。'));
-    } finally {
-      mutation.current = false;
-      setRemoving(null);
-    }
-  }
-
-  const refresh = () => void load('refresh');
-  const loadMore = () => {
-    if (current?.nextCursor != null) void load('more', current.nextCursor);
-  };
-  const busy = loading !== null || removing !== null;
+  const {
+    changes,
+    toggle,
+    pending: loading,
+    spots,
+    error: loadError,
+    loadMore,
+    refresh,
+    nextCursor,
+    visit,
+  } = useSavedSpots(token);
+  const busy = loading !== null;
 
   return (
     <Screen
@@ -158,7 +66,7 @@ export function SavedScreen({
         }
         title="保存した場所を見る"
       />
-      {status === 'loading' || (token && !current && loading) ? (
+      {status === 'loading' || (token && !spots.length && loading) ? (
         <State loading title="読み込んでいます" />
       ) : restoreError ? (
         <State
@@ -183,19 +91,7 @@ export function SavedScreen({
               title={loadError}
             />
           ) : null}
-          {removeError ? (
-            <Card>
-              <ThemedText
-                accessibilityLiveRegion="polite"
-                accessibilityRole="alert"
-                tone="danger"
-                variant="small"
-              >
-                {removeError}
-              </ThemedText>
-            </Card>
-          ) : null}
-          {!loadError && spots.length === 0 && current?.nextCursor == null ? (
+          {!loadError && spots.length === 0 && nextCursor == null ? (
             <State
               message="スポットを開いて「保存する」を押してください。"
               title="まだ保存していません"
@@ -204,13 +100,17 @@ export function SavedScreen({
           {spots.map((spot) => (
             <SpotCard
               key={spot.id}
-              onOpen={() => onOpenSpot(spot.id)}
-              onToggleSaved={() => void remove(spot.id)}
-              saveBusy={busy}
+              onOpen={() => {
+                visit(spot.id);
+                onOpenSpot(spot.id);
+              }}
+              onToggleSaved={() => void toggle(spot)}
+              saveBusy={busy || changes.get(spot.id)?.pending}
+              saveError={changes.get(spot.id)?.error}
               spot={spot}
             />
           ))}
-          {current?.nextCursor != null ? (
+          {nextCursor != null ? (
             <Button
               disabled={busy && loading !== 'more'}
               label="もっと見る"

@@ -26,6 +26,7 @@ type ScreenProps = {
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
   edges?: readonly Edge[];
+  contentInsetAdjustmentBehavior?: ScrollViewProps['contentInsetAdjustmentBehavior'];
   refreshControl?: ScrollViewProps['refreshControl'];
 };
 
@@ -35,6 +36,7 @@ export function Screen({
   style,
   contentStyle,
   edges,
+  contentInsetAdjustmentBehavior,
   refreshControl,
 }: ScreenProps) {
   const { colors, spacing } = useTheme();
@@ -53,6 +55,7 @@ export function Screen({
       {scroll ? (
         <ScrollView
           contentContainerStyle={content}
+          contentInsetAdjustmentBehavior={contentInsetAdjustmentBehavior}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           refreshControl={refreshControl}
