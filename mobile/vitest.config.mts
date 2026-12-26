@@ -11,6 +11,7 @@ export default defineConfig({
         'src/api/**/*.ts',
         'src/ui/theme.ts',
         'src/features/feed/postPage.ts',
+        'src/features/favorites/model.ts',
         'src/session/model.ts',
         'src/features/discover/searchHistory.ts',
         'src/features/discover/spotPage.ts',

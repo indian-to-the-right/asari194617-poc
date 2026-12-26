@@ -1,8 +1,8 @@
 import { Map } from 'lucide-react-native';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Keyboard, RefreshControl, ScrollView, View } from 'react-native';
 
-import { api, messageForError, type Spot, type SpotCategory } from '@/api';
+import type { SpotCategory } from '@/api';
 import { useSession } from '@/session';
 import {
   Button,
@@ -43,10 +43,6 @@ export function DiscoverScreen({
   const [searching, setSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [category, setCategory] = useState<SpotCategory>();
-  const [saveUpdates, setSaveUpdates] = useState<
-    Record<number, { pending: boolean; error?: string }>
-  >({});
-  const activeSaves = useRef(new Set<number>());
   const results = useSpotSearch(searchQuery, category, token);
   const hasFilters = Boolean(searchQuery || category);
 
@@ -55,37 +51,6 @@ export function DiscoverScreen({
       results.refresh();
     } else {
       setSearchQuery(query);
-    }
-  }
-
-  async function changeFavorite(spot: Spot) {
-    if (!token) {
-      onRequireAccount();
-      return;
-    }
-    if (activeSaves.current.has(spot.id)) return;
-    activeSaves.current.add(spot.id);
-    setSaveUpdates((previous) => ({
-      ...previous,
-      [spot.id]: { pending: true },
-    }));
-    try {
-      await api.setFavorite(spot.id, !spot.saved, token);
-      results.setSaved(spot.id, !spot.saved, token);
-      setSaveUpdates((previous) => ({
-        ...previous,
-        [spot.id]: { pending: false },
-      }));
-    } catch (error) {
-      setSaveUpdates((previous) => ({
-        ...previous,
-        [spot.id]: {
-          pending: false,
-          error: messageForError(error, '保存した状態を更新できませんでした。'),
-        },
-      }));
-    } finally {
-      activeSaves.current.delete(spot.id);
     }
   }
 
@@ -182,9 +147,12 @@ export function DiscoverScreen({
               Keyboard.dismiss();
               onOpenSpot(spot.id);
             }}
-            onToggleSaved={() => void changeFavorite(spot)}
-            saveBusy={saveUpdates[spot.id]?.pending}
-            saveError={saveUpdates[spot.id]?.error}
+            onToggleSaved={() => {
+              if (token) void results.toggle(spot);
+              else onRequireAccount();
+            }}
+            saveBusy={results.changes.get(spot.id)?.pending}
+            saveError={results.changes.get(spot.id)?.error}
           />
         ))}
         {results.error && results.spots.length > 0 ? (

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api, type Spot } from '@/api';
 
+import { FavoriteProvider } from '../favorites';
 import { useSpotSearch } from './useSpotSearch';
 
 vi.mock('expo-router', async () => {
@@ -17,6 +18,7 @@ vi.mock('expo-router', async () => {
 });
 
 const token = 'test-session';
+vi.mock('@/session', () => ({ useSession: () => ({ token }) }));
 
 function SearchProbe({ query }: { query: string }) {
   const search = useSpotSearch(query, undefined, token);
@@ -26,7 +28,7 @@ function SearchProbe({ query }: { query: string }) {
         {search.spots.map((spot) => (
           <li key={spot.id}>
             {spot.name}, {spot.saved ? 'saved' : 'unsaved'}
-            <button onClick={() => search.setSaved(spot.id, true, token)}>
+            <button onClick={() => void search.toggle(spot)}>
               Save {spot.name}
             </button>
           </li>
@@ -75,7 +77,13 @@ describe('useSpotSearch', () => {
   });
 
   async function render(query: string) {
-    await act(() => root.render(<SearchProbe query={query} />));
+    await act(() =>
+      root.render(
+        <FavoriteProvider>
+          <SearchProbe query={query} />
+        </FavoriteProvider>,
+      ),
+    );
   }
 
   async function click(label: string) {
@@ -119,6 +127,7 @@ describe('useSpotSearch', () => {
   );
 
   it('retains a save completed while a refresh is in flight', async () => {
+    vi.spyOn(api, 'setFavorite').mockResolvedValue(undefined);
     const original = spot(1, 'Coast');
     const refresh = Promise.withResolvers<Spot[]>();
     vi.spyOn(api, 'listSpots')

@@ -7,16 +7,15 @@ import { api, messageForError, type Spot } from '../../api';
 import { useSession } from '../../session';
 import {
   Button,
-  Card,
   IconButton,
   Screen,
   ScreenHeader,
   State,
-  ThemedText,
   useTheme,
 } from '../../ui';
 import { SpotCard } from '../discover/SpotCard';
 import { nextSpotCursor, type SpotCursor } from '../discover/spotPage';
+import { favoriteFor, useFavorites } from '../favorites';
 
 const edges = ['top', 'left', 'right'] as const;
 const pageSize = 20;
@@ -39,23 +38,21 @@ export function SavedScreen({
   const [result, setResult] = useState<Results | null>(null);
   const [loading, setLoading] = useState<LoadAction | null>('initial');
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [removeError, setRemoveError] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<number | null>(null);
+  const { changes, toggle, beginRead, subscribe } = useFavorites();
   const request = useRef<AbortController | null>(null);
-  const mutation = useRef(false);
   const current = result?.token === token ? result : null;
-  const spots = current?.spots ?? [];
+  const spots =
+    current?.spots.filter((spot) => favoriteFor(changes, spot).saved) ?? [];
 
   const load = useCallback(
     async (action: LoadAction, cursor: SpotCursor | null = null) => {
-      if (!token || mutation.current || (request.current && action === 'more'))
-        return;
+      if (!token || (request.current && action === 'more')) return;
       request.current?.abort();
       const controller = new AbortController();
       request.current = controller;
       setLoading(action);
       setLoadError(null);
-      setRemoveError(null);
+      const reconcile = beginRead();
       try {
         const page = await api.listSpots(
           { saved: true, limit: pageSize, ...cursor },
@@ -63,6 +60,7 @@ export function SavedScreen({
           controller.signal,
         );
         if (!controller.signal.aborted) {
+          reconcile(page);
           setResult((previous) => {
             const earlier =
               action === 'more' && previous?.token === token
@@ -89,47 +87,29 @@ export function SavedScreen({
         }
       }
     },
-    [token],
+    [token, beginRead],
   );
 
   useFocusEffect(
     useCallback(() => {
       void load('initial');
+      // A save started on another screen may finish after this list loads.
+      const unsubscribe = subscribe((added) => {
+        if (added) void load('refresh');
+      });
       return () => {
+        unsubscribe();
         request.current?.abort();
         request.current = null;
       };
-    }, [load]),
+    }, [load, subscribe]),
   );
-
-  async function remove(id: number) {
-    if (!token || request.current || mutation.current) return;
-    mutation.current = true;
-    setRemoving(id);
-    setRemoveError(null);
-    try {
-      await api.setFavorite(id, false, token);
-      setResult((previous) =>
-        previous?.token === token
-          ? {
-              ...previous,
-              spots: previous.spots.filter((spot) => spot.id !== id),
-            }
-          : previous,
-      );
-    } catch (caught) {
-      setRemoveError(messageForError(caught, '保存を取り消せませんでした。'));
-    } finally {
-      mutation.current = false;
-      setRemoving(null);
-    }
-  }
 
   const refresh = () => void load('refresh');
   const loadMore = () => {
     if (current?.nextCursor != null) void load('more', current.nextCursor);
   };
-  const busy = loading !== null || removing !== null;
+  const busy = loading !== null;
 
   return (
     <Screen
@@ -183,18 +163,6 @@ export function SavedScreen({
               title={loadError}
             />
           ) : null}
-          {removeError ? (
-            <Card>
-              <ThemedText
-                accessibilityLiveRegion="polite"
-                accessibilityRole="alert"
-                tone="danger"
-                variant="small"
-              >
-                {removeError}
-              </ThemedText>
-            </Card>
-          ) : null}
           {!loadError && spots.length === 0 && current?.nextCursor == null ? (
             <State
               message="スポットを開いて「保存する」を押してください。"
@@ -205,8 +173,9 @@ export function SavedScreen({
             <SpotCard
               key={spot.id}
               onOpen={() => onOpenSpot(spot.id)}
-              onToggleSaved={() => void remove(spot.id)}
-              saveBusy={busy}
+              onToggleSaved={() => void toggle(spot)}
+              saveBusy={busy || changes.get(spot.id)?.pending}
+              saveError={changes.get(spot.id)?.error}
               spot={spot}
             />
           ))}
