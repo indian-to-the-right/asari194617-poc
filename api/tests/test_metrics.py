@@ -155,3 +155,63 @@ def test_anonymous_totals_expire_on_next_write(client, session_factory):
         db.add_all(DailyMetric(day=day, metric="like_added", total=2) for day in [expired, keep])
     metrics._increment(client.app.state.engine, today, "favorite_added")
     assert totals(session_factory) == {(keep, "like_added"): 2, (today, "favorite_added"): 1}
+
+
+def test_anonymous_direction_events_are_aggregated_by_receipt_day(client, session_factory):
+    path = "/v1/metrics/directions"
+    received = datetime(2026, 12, 26, 15, 0, tzinfo=UTC)
+    with patch.object(metrics, "datetime") as clock:
+        clock.now.side_effect = received.astimezone
+        for name in (
+            "detail_view",
+            "detail_view",
+            "directions_first",
+            "directions_failure",
+            "directions_repeat",
+            "directions_success",
+        ):
+            response = client.post(path, json={"event": name})
+            assert response.status_code == 204
+            assert response.content == b""
+
+    day = date(2026, 12, 27)
+    assert totals(session_factory) == {
+        (day, "detail_view"): 2,
+        (day, "directions_first"): 1,
+        (day, "directions_repeat"): 1,
+        (day, "directions_success"): 1,
+        (day, "directions_failure"): 1,
+    }
+
+
+def test_direction_endpoint_rejects_untrusted_data(client, session_factory):
+    path = "/v1/metrics/directions"
+    for body in [
+        {},
+        {"event": "favorite_added"},
+        {"event": "unknown"},
+        *(
+            {"event": "detail_view", key: "sensitive-value"}
+            for key in (
+                "spot_id",
+                "user_id",
+                "device_id",
+                "query",
+                "url",
+                "latitude",
+                "day",
+                "total",
+            )
+        ),
+    ]:
+        response = client.post(path, json=body)
+        assert response.status_code == 422
+        assert "sensitive-value" not in response.text
+    assert totals(session_factory) == {}
+
+
+def test_unavailable_direction_totals_are_non_blocking(client, caplog):
+    DailyMetric.__table__.drop(client.app.state.engine)
+    response = client.post("/v1/metrics/directions", json={"event": "directions_failure"})
+    assert response.status_code == 204
+    assert "Daily metric unavailable" in caplog.text

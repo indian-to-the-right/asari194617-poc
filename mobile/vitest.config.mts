@@ -10,6 +10,7 @@ export default defineConfig({
       include: [
         'src/api/**/*.ts',
         'src/ui/theme.ts',
+        'src/features/detail/directions.ts',
         'src/features/feed/postPage.ts',
         'src/features/favorites/model.ts',
         'src/session/model.ts',

@@ -125,3 +125,10 @@ export interface NewPost {
   body: string;
   spot_id?: number;
 }
+
+export type DirectionEvent =
+  | 'detail_view'
+  | 'directions_first'
+  | 'directions_repeat'
+  | 'directions_success'
+  | 'directions_failure';
