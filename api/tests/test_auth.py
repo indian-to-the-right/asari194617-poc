@@ -1,13 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 from app import auth
-from app.main import create_app
-from app.models import AuthLink, AuthRateLimit, Base, SessionToken, User, utcnow
+from app.models import AuthLink, AuthRateLimit, SessionToken, User, utcnow
 
 EMAIL = "rider@example.org"
 
@@ -21,21 +20,6 @@ def outbox(monkeypatch):
 
     monkeypatch.setattr(auth, "send_sign_in_link", capture)
     return messages
-
-
-@pytest.fixture
-def concurrent_client(client, tmp_path):
-    if client.app.state.engine.dialect.name != "sqlite":
-        yield client
-        return
-
-    settings = client.app.state.settings.model_copy(
-        update={"database_url": f"sqlite:///{tmp_path / 'auth_race.db'}"}
-    )
-    application = create_app(settings)
-    Base.metadata.create_all(application.state.engine)
-    with TestClient(application) as threaded_client:
-        yield threaded_client
 
 
 def bearer(token):
@@ -78,6 +62,25 @@ def add_legacy_rider(session_factory, username="legacy_rider"):
         return user.id, bearer(token)
 
 
+def test_legacy_password_requests_cannot_create_sessions_or_accounts(
+    client, outbox, session_factory
+):
+    user_id, session = add_legacy_rider(session_factory)
+    old_login = {"username": "legacy_rider", "password": "old-password"}
+    old_registration = {**old_login, "username": "new_rider", "display_name": "ライダー"}
+
+    assert client.post("/v1/auth/login", json=old_login).status_code == 404
+    response = client.post("/v1/auth/register", json=old_registration)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "registration_ticket"]
+    assert old_login["password"] not in response.text
+    assert outbox == []
+    assert client.get("/v1/me", headers=session).json()["id"] == user_id
+    with session_factory() as db:
+        assert db.scalars(select(User.id)).all() == [user_id]
+        assert db.scalars(select(SessionToken.user_id)).all() == [user_id]
+
+
 def test_sign_up_then_sign_in_uses_email_and_opaque_tokens(client, outbox, session_factory):
     mail_token = request_email(client, outbox, "  RIDER@EXAMPLE.ORG  ")
     assert outbox[-1] == (EMAIL, mail_token)
@@ -108,7 +111,6 @@ def test_sign_up_then_sign_in_uses_email_and_opaque_tokens(client, outbox, sessi
     assert login.status_code == 200
     assert login.json()["user"] == account["user"]
     assert login.json()["token"] != account["token"]
-    assert client.post("/v1/auth/login", json={"username": "rider_1"}).status_code == 404
 
 
 def test_purpose_isolation_and_single_use(client, outbox):
@@ -301,19 +303,31 @@ def test_concurrent_email_requests_share_one_quota(concurrent_client, outbox, mo
     assert len(outbox) == 1
 
 
-def test_concurrent_bindings_can_set_only_one_email(concurrent_client, outbox):
+def test_concurrent_bindings_can_set_only_one_email(concurrent_client, outbox, monkeypatch):
     session_factory = concurrent_client.app.state.session_factory
-    _user_id, old_session = add_legacy_rider(session_factory)
+    user_id, old_session = add_legacy_rider(session_factory)
     for email in (EMAIL, "other@example.org"):
         response = concurrent_client.post(
             "/v1/auth/email/link", json={"email": email}, headers=old_session
         )
         assert response.status_code == 202
+
+    before_binding = Barrier(2, timeout=5)
+    bind_email = auth.bind_legacy_email
+
+    def bind_together(db, user, link, settings):
+        before_binding.wait()
+        return bind_email(db, user, link, settings)
+
+    monkeypatch.setattr(auth, "bind_legacy_email", bind_together)
     with ThreadPoolExecutor(max_workers=2) as pool:
         requests = [
             pool.submit(verify, concurrent_client, token, old_session) for _email, token in outbox
         ]
-        assert sorted(request.result().status_code for request in requests) == [200, 409]
+        statuses = [request.result(timeout=10).status_code for request in requests]
+    assert sorted(statuses) == [200, 409]
+    with session_factory() as db:
+        assert db.get(User, user_id).email == outbox[statuses.index(200)][0]
 
 
 def test_logout_others_preserves_current_session_and_other_accounts(client, outbox, auth_header):

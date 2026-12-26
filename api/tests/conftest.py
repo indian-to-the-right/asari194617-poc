@@ -1,8 +1,10 @@
 import os
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth import issue_session
@@ -13,9 +15,18 @@ from app.models import Base, User
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
+    database_url = os.environ.get("TEST_DATABASE_URL", "sqlite://")
+    url = make_url(database_url)
+    # Teardown drops the entire schema. Only test-owned fixtures may open SQLite files.
+    if url.get_backend_name() == "sqlite":
+        if url.database not in (None, "", ":memory:"):
+            pytest.fail("TEST_DATABASE_URL must use in-memory SQLite or a dedicated MariaDB.")
+    elif url.database != "yorimichi_test":
+        pytest.fail("MariaDB integration tests require a dedicated yorimichi_test database.")
+
     settings = Settings(
         _env_file=None,
-        database_url=os.environ.get("TEST_DATABASE_URL", "sqlite://"),
+        database_url=database_url,
         registration_code=None,
         google_maps_api_key=None,
         google_maps_url_signing_secret=None,
@@ -24,9 +35,6 @@ def client() -> Iterator[TestClient]:
     )
     application = create_app(settings)
     engine = application.state.engine
-    if engine.url.get_backend_name() != "sqlite" and engine.url.database != "yorimichi_test":
-        engine.dispose()
-        pytest.fail("MariaDB integration tests require a dedicated yorimichi_test database.")
     Base.metadata.create_all(engine)
     with TestClient(application) as test_client:
         try:
@@ -64,3 +72,19 @@ def create_test_user(session_factory: sessionmaker[Session]) -> Callable[..., di
 @pytest.fixture
 def auth_header(create_test_user: Callable[..., dict[str, str]]) -> dict[str, str]:
     return create_test_user()
+
+
+@pytest.fixture
+def concurrent_client(client: TestClient, tmp_path: Path) -> Iterator[TestClient]:
+    """Use the configured database, giving in-memory SQLite a file for separate connections."""
+    if client.app.state.engine.dialect.name != "sqlite":
+        yield client
+        return
+
+    settings = client.app.state.settings.model_copy(
+        update={"database_url": f"sqlite:///{tmp_path / 'concurrent.db'}"}
+    )
+    application = create_app(settings)
+    Base.metadata.create_all(application.state.engine)
+    with TestClient(application) as threaded_client:
+        yield threaded_client
