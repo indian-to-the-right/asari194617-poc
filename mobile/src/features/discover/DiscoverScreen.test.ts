@@ -14,6 +14,9 @@ let session: ReturnType<typeof createSessionModel>;
 const useFocusEffect = vi.hoisted(() => vi.fn<(effect: () => void) => void>());
 vi.mock('@/session', () => ({ useSession: () => session.getSnapshot() }));
 vi.mock('@/api', () => vi.importActual('../../api'));
+vi.mock('@/features/onboarding', () => ({
+  GuideAnchor: ({ children }: { children: ReactNode }) => children,
+}));
 vi.mock('expo-router', () => ({ useFocusEffect }));
 vi.mock('react-native', () => ({
   RefreshControl: () => null,
@@ -25,7 +28,7 @@ vi.mock('@/ui', () => ({
   Screen: ({ children }: { children: ReactNode }) => children,
   State: ({ title }: { title: string }) => title,
   ScreenHeader: ({ title }: { title: string }) => title,
-  IconButton: () => null,
+  Button: () => null,
   Chip: () => null,
   useTheme: () => ({ colors: {}, spacing: {} }),
 }));

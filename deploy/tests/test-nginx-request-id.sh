@@ -54,11 +54,11 @@ for _ in {1..100}; do
 done
 
 check() {
-  local id
+  local id target=${4:-/v1/maps/static?spot_id=private-query}
   curl --silent --show-error --noproxy '*' --max-time 4 --unix-socket api.sock \
     -H 'X-Request-ID: 11111111111111111111111111111111' \
     -H 'Authorization: Bearer private-token' \
-    -D headers -o /dev/null "http://localhost/v1/maps/static?case=$1&spot_id=private-query"
+    -D headers -o /dev/null "http://localhost$target&case=$1"
   grep -q '^HTTP/1.1 503 ' headers
   [[ $(grep -ci '^X-Request-ID:' headers) == 1 ]]
   id=$(awk '/^X-Request-ID:/ {print $2}' headers | tr -d '\r')
@@ -70,4 +70,10 @@ check() {
 check maps 503 api_unavailable
 check gateway 502 upstream_bad_gateway
 check timeout 504 upstream_timeout
-if grep -Eq 'private-token|spot_id|private-query' access.log error.log; then exit 1; fi
+check gateway 502 upstream_bad_gateway '/v1/posts?near_latitude=37.90&near_longitude=139.02'
+
+rm -- upstream.sock
+check unavailable 502 upstream_bad_gateway '/v1/posts?near_latitude=37.90&near_longitude=139.02'
+check unavailable 502 upstream_bad_gateway '/healthz?probe=disconnected-upstream'
+grep -q 'probe=disconnected-upstream' error.log
+if grep -Eq 'private-token|spot_id|private-query|near_latitude|near_longitude' access.log error.log; then exit 1; fi

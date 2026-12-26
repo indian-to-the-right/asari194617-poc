@@ -16,7 +16,7 @@ interface SessionState {
   restoreError: string | null;
   logout?: {
     userId?: number;
-    status: 'pending' | 'confirmed' | 'unconfirmed' | 'othersConfirmed';
+    status: 'pending' | 'confirmed' | 'unconfirmed';
   };
 }
 
@@ -33,7 +33,6 @@ type SessionApi = Pick<
   | 'verifyEmail'
   | 'register'
   | 'logout'
-  | 'logoutOthers'
   | 'getMe'
   | 'deleteMe'
 >;
@@ -261,19 +260,6 @@ export function createSessionModel(
     });
   }
 
-  function signOutOthers() {
-    return runAction(async () => {
-      if (!state.token) throw new ApiError('http', 401);
-      try {
-        await client.logoutOthers(state.token);
-      } catch (error) {
-        if (isUnauthorized(error)) await clearStoredSession();
-        throw error;
-      }
-      update({ ...state, logout: { status: 'othersConfirmed' } });
-    });
-  }
-
   function deleteAccount() {
     return runAction(async () => {
       if (!state.token) {
@@ -316,7 +302,6 @@ export function createSessionModel(
     register: (input: Registration) =>
       startSession(() => client.register(input)),
     signOut,
-    signOutOthers,
     deleteAccount,
     retry,
   };

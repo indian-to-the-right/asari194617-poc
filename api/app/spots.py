@@ -12,6 +12,7 @@ from .config import Settings, get_settings
 from .db import Database, ReactionDatabase, commit_reaction
 from .metrics import count_after_commit
 from .models import Favorite, Post, SearchTerm, Spot, User
+from .nearby import Nearby
 
 router = APIRouter(tags=["spots"])
 
@@ -92,6 +93,7 @@ def list_spots(
     db: Database,
     viewer: Viewer,
     settings: SpotSettings,
+    near: Nearby,
     q: Annotated[str | None, Query(max_length=120)] = None,
     category: SpotCategory | None = None,
     region: Annotated[str | None, Query(max_length=100)] = None,
@@ -102,6 +104,8 @@ def list_spots(
     before_id: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
 ) -> list[SpotPublic]:
     statement, favorite_exists = spot_statement(viewer)
+    if near:
+        statement = statement.where(near.contains_spot())
     if saved:
         if viewer is None:
             raise unauthorized()

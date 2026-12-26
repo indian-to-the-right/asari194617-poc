@@ -27,10 +27,6 @@ module.exports = {
       `webcredentials:${associatedDomain}`,
     ],
     config: { usesNonExemptEncryption: false },
-    infoPlist: {
-      NSLocationWhenInUseUsageDescription:
-        '地図に現在地を表示する場合に、位置情報を使用します。このバージョンでは位置情報へのアクセスを求めません。',
-    },
   },
   android: {
     package: 'com.asari194617.geekpoc',
@@ -43,6 +39,20 @@ module.exports = {
   plugins: [
     'expo-router',
     'expo-secure-store',
+    [
+      'expo-location',
+      {
+        locationWhenInUsePermission:
+          '現在地を地図に表示し、近くの投稿やスポットを案内するために、アプリを使用中に位置情報を利用します。',
+        locationAlwaysAndWhenInUsePermission: false,
+        locationAlwaysPermission: false,
+        locationFullAccuracyPermission: false,
+        motionUsagePermission: false,
+        isIosBackgroundLocationEnabled: false,
+        isAndroidBackgroundLocationEnabled: false,
+        isAndroidForegroundServiceEnabled: false,
+      },
+    ],
     ...(iosGoogleMapsApiKey || androidGoogleMapsApiKey
       ? [
           [

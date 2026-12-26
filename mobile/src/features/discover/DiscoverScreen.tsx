@@ -1,13 +1,14 @@
 import { Map } from 'lucide-react-native';
 import { useState } from 'react';
-import { Keyboard, RefreshControl, ScrollView, View } from 'react-native';
+import { Keyboard, ScrollView, View } from 'react-native';
 
 import type { SpotCategory } from '@/api';
+import { GuideAnchor } from '@/features/onboarding';
 import { useSession } from '@/session';
 import {
   Button,
   Chip,
-  IconButton,
+  refreshInstruction,
   Screen,
   ScreenHeader,
   State,
@@ -71,36 +72,33 @@ function DiscoverContent({
     <Screen
       contentInsetAdjustmentBehavior="always"
       edges={['top', 'left', 'right']}
-      refreshControl={
-        <RefreshControl
-          colors={[colors.primary]}
-          enabled={!searching}
-          onRefresh={searching ? undefined : results.refresh}
-          refreshing={!searching && results.pending === 'refresh'}
-          tintColor={colors.primary}
-        />
-      }
+      onRefresh={searching ? undefined : results.refresh}
+      refreshing={!searching && results.pending === 'refresh'}
     >
       <ScreenHeader
         title="寄り道を探す"
         action={
-          <IconButton
-            label="地図で見る"
-            icon={<Map color={colors.primary} size={22} />}
-            onPress={() => {
-              Keyboard.dismiss();
-              onOpenMap();
-            }}
-            variant="filled"
-          />
+          <GuideAnchor target="discover-map">
+            <Button
+              icon={<Map color={colors.text} size={18} />}
+              label="地図"
+              onPress={() => {
+                Keyboard.dismiss();
+                onOpenMap();
+              }}
+              variant="secondary"
+            />
+          </GuideAnchor>
         }
       />
-      <SpotSearch
-        active={searching}
-        onActiveChange={setSearching}
-        onSearch={search}
-        query={searchQuery}
-      />
+      <GuideAnchor target="discover-search">
+        <SpotSearch
+          active={searching}
+          onActiveChange={setSearching}
+          onSearch={search}
+          query={searchQuery}
+        />
+      </GuideAnchor>
       <View
         accessibilityElementsHidden={searching}
         importantForAccessibility={searching ? 'no-hide-descendants' : 'auto'}
@@ -131,9 +129,7 @@ function DiscoverContent({
         {results.error && results.spots.length === 0 ? (
           <State
             title="寄り道先を読み込めませんでした"
-            message={results.error}
-            actionLabel="もう一度読み込む"
-            onAction={results.refresh}
+            message={`${results.error}\n${refreshInstruction()}`}
           />
         ) : null}
         {!results.pending && !results.error && results.spots.length === 0 ? (

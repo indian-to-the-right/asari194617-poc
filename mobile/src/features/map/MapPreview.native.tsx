@@ -1,5 +1,4 @@
 import Constants, { ExecutionEnvironment } from 'expo-constants';
-import { Maximize } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 import MapView, {
@@ -8,10 +7,10 @@ import MapView, {
   type Region,
 } from 'react-native-maps';
 
-import { Card, GlassSurface, IconButton, State, useTheme } from '../../ui';
-import type { MapPoint, MapPreviewProps } from './types';
+import { Card, State, useTheme } from '../../ui';
+import type { MapCoordinates, MapPoint, MapPreviewProps } from './types';
 
-function nativeMapsConfigured() {
+export function canCenterMapOnLocation() {
   const config = Constants.expoConfig?.extra;
   if (Constants.executionEnvironment === ExecutionEnvironment.StoreClient)
     return false;
@@ -22,7 +21,7 @@ function nativeMapsConfigured() {
   return enabled === true;
 }
 
-function spotRegion(spot: MapPoint): Region {
+function spotRegion(spot: MapCoordinates): Region {
   return {
     latitude: spot.latitude,
     longitude: spot.longitude,
@@ -32,6 +31,8 @@ function spotRegion(spot: MapPoint): Region {
 }
 
 function overviewRegion(spots: MapPoint[]): Region {
+  if (!spots.length)
+    return spotRegion({ latitude: 37.916, longitude: 139.036 });
   const latitudes = spots.map((spot) => spot.latitude);
   const longitudes = spots.map((spot) => spot.longitude);
   const north = Math.max(...latitudes);
@@ -48,16 +49,27 @@ function overviewRegion(spots: MapPoint[]): Region {
 }
 
 export function MapPreview(props: MapPreviewProps) {
-  if (!nativeMapsConfigured()) {
+  if (!canCenterMapOnLocation()) {
     return (
-      props.fallback ?? (
-        <Card style={styles.notice}>
-          <State
-            title="この環境では地図を表示できません"
-            message="一覧からスポットを選べます。"
-          />
-        </Card>
-      )
+      <View
+        style={[
+          StyleSheet.absoluteFill,
+          styles.notice,
+          {
+            paddingTop: props.mapPadding.top,
+            paddingBottom: props.mapPadding.bottom,
+          },
+        ]}
+      >
+        {props.fallback ?? (
+          <Card>
+            <State
+              title="この環境では地図を表示できません"
+              message="下の一覧からスポットを選べます。"
+            />
+          </Card>
+        )}
+      </View>
     );
   }
 
@@ -65,17 +77,23 @@ export function MapPreview(props: MapPreviewProps) {
 }
 
 function NativeMap({
-  height,
   spots,
   selectedSpot,
   focusedSpot,
   onSelect,
+  currentLocation,
+  centerRequest,
+  mapPadding,
 }: MapPreviewProps) {
   const map = useRef<MapView>(null);
   const [ready, setReady] = useState(false);
-  const [reduceMotion, setReduceMotion] = useState(true);
-  const { isDark, colors, radius, spacing } = useTheme();
+  const reduceMotion = useRef(true);
+  const { isDark, colors } = useTheme();
+  const lastCenterRequest = useRef(0);
+  const fittedSpots = useRef(spots.length > 0);
   const overview = useMemo(() => overviewRegion(spots), [spots]);
+  const latitude = focusedSpot?.latitude;
+  const longitude = focusedSpot?.longitude;
 
   useEffect(() => {
     let active = true;
@@ -84,12 +102,12 @@ function NativeMap({
       'reduceMotionChanged',
       (enabled) => {
         receivedUpdate = true;
-        setReduceMotion(enabled);
+        reduceMotion.current = enabled;
       },
     );
     void AccessibilityInfo.isReduceMotionEnabled().then(
       (enabled) => {
-        if (active && !receivedUpdate) setReduceMotion(enabled);
+        if (active && !receivedUpdate) reduceMotion.current = enabled;
       },
       () => {},
     );
@@ -101,29 +119,48 @@ function NativeMap({
   }, []);
 
   useEffect(() => {
-    if (ready && focusedSpot) {
+    if (ready && latitude !== undefined && longitude !== undefined) {
       map.current?.animateToRegion(
-        spotRegion(focusedSpot),
-        reduceMotion ? 0 : 280,
+        spotRegion({ latitude, longitude }),
+        reduceMotion.current ? 0 : 280,
       );
     }
-  }, [focusedSpot, ready, reduceMotion]);
+  }, [latitude, longitude, ready]);
+
+  useEffect(() => {
+    if (!ready || fittedSpots.current || !spots.length) return;
+    fittedSpots.current = true;
+    if (latitude === undefined && centerRequest === 0) {
+      map.current?.animateToRegion(overview, reduceMotion.current ? 0 : 280);
+    }
+  }, [centerRequest, latitude, overview, ready, spots.length]);
+
+  useEffect(() => {
+    if (
+      !ready ||
+      !currentLocation ||
+      lastCenterRequest.current === centerRequest
+    )
+      return;
+    lastCenterRequest.current = centerRequest;
+    map.current?.animateToRegion(
+      spotRegion(currentLocation),
+      reduceMotion.current ? 0 : 280,
+    );
+  }, [centerRequest, currentLocation, ready]);
 
   return (
     <View
       style={[
-        styles.mapFrame,
-        {
-          height,
-          backgroundColor: colors.surfaceSubtle,
-          borderRadius: radius.lg,
-        },
+        StyleSheet.absoluteFill,
+        { backgroundColor: colors.surfaceSubtle },
       ]}
     >
       <MapView
         ref={map}
         provider={PROVIDER_GOOGLE}
         initialRegion={focusedSpot ? spotRegion(focusedSpot) : overview}
+        mapPadding={mapPadding}
         userInterfaceStyle={
           Platform.OS === 'ios' ? (isDark ? 'dark' : 'light') : undefined
         }
@@ -135,6 +172,7 @@ function NativeMap({
         toolbarEnabled={false}
         showsUserLocation={false}
         showsMyLocationButton={false}
+        zoomControlEnabled={false}
         onMapReady={() => setReady(true)}
       >
         {spots.map((spot) => (
@@ -144,32 +182,35 @@ function NativeMap({
             title={spot.markerLabel ?? spot.name}
             accessibilityLabel={spot.markerLabel ?? spot.name}
             onPress={() => onSelect(spot.id)}
-            pinColor={spot.id === selectedSpot.id ? colors.primary : '#B93F28'}
-            zIndex={spot.id === selectedSpot.id ? 1 : 0}
+            pinColor={spot.id === selectedSpot?.id ? colors.primary : '#B93F28'}
+            zIndex={spot.id === selectedSpot?.id ? 1 : 0}
           />
         ))}
+        {currentLocation ? (
+          <Marker
+            anchor={{ x: 0.5, y: 0.5 }}
+            coordinate={currentLocation}
+            title="現在地"
+            accessibilityLabel="現在地"
+            zIndex={2}
+          >
+            <View
+              style={[
+                styles.currentLocation,
+                {
+                  backgroundColor: colors.primary,
+                  borderColor: colors.surface,
+                },
+              ]}
+            />
+          </Marker>
+        ) : null}
       </MapView>
-      {ready ? (
-        <GlassSurface
-          interactive
-          style={[styles.resetMap, { top: spacing.sm, left: spacing.sm }]}
-        >
-          <IconButton
-            label="地図全体を表示する"
-            variant="plain"
-            icon={<Maximize color={colors.text} size={19} />}
-            onPress={() =>
-              map.current?.animateToRegion(overview, reduceMotion ? 0 : 280)
-            }
-          />
-        </GlassSurface>
-      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  notice: { padding: 0 },
-  mapFrame: { overflow: 'hidden', width: '100%' },
-  resetMap: { position: 'absolute' },
+  notice: { justifyContent: 'center', paddingHorizontal: 16 },
+  currentLocation: { width: 16, height: 16, borderRadius: 8, borderWidth: 3 },
 });

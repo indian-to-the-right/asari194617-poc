@@ -13,6 +13,7 @@ import {
   Button,
   Card,
   IconButton,
+  refreshInstruction,
   Row,
   Screen,
   ScreenHeader,
@@ -327,6 +328,12 @@ export function RoutesScreen({
   const [editing, setEditing] = useState<RouteEditor | null>(
     initiallyCreating ? 'new' : null,
   );
+  const [refreshing, setRefreshing] = useState(false);
+
+  function refresh() {
+    setRefreshing(true);
+    void reload().finally(() => setRefreshing(false));
+  }
 
   function cancel() {
     if (initiallyCreating && onBack) {
@@ -337,7 +344,7 @@ export function RoutesScreen({
   }
 
   return (
-    <Screen>
+    <Screen onRefresh={editing ? undefined : refresh} refreshing={refreshing}>
       <Row>
         {!editing && onBack ? (
           <IconButton
@@ -382,8 +389,7 @@ export function RoutesScreen({
         <State loading title="経路を読み込んでいます" />
       ) : status === 'error' ? (
         <State
-          actionLabel="再試行する"
-          onAction={() => void reload()}
+          message={refreshInstruction()}
           title="経路を読み込めませんでした"
         />
       ) : routes.length === 0 ? (

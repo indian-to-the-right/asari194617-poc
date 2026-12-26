@@ -91,7 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.get("/v1/capabilities", tags=["release"])
     def capabilities() -> dict[str, list[str]]:
-        supported = ["spots-v1", "posts-v1"]
+        supported = ["spots-v1", "posts-v1", "nearby-v1"]
         if settings.mail_transport == "smtp" or settings.resend_api_key:
             supported.extend(("email-sign-in-v1", "open-registration-v1"))
         if settings.passkey_rp_id and settings.passkey_allowed_origins:

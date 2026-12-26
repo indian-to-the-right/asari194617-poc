@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountScreen } from './AccountScreen';
 
 const useSession = vi.hoisted(() => vi.fn());
+const replayInterfaceGuide = vi.hoisted(() => vi.fn());
 
 vi.mock('react-native', () => vi.importActual('react-native-web'));
 vi.mock('react-native-safe-area-context', () => ({
@@ -22,9 +23,9 @@ vi.mock('lucide-react-native', () => {
     ChevronDown: icon,
     ChevronRight: icon,
     ChevronUp: icon,
+    CircleHelp: icon,
     KeyRound: icon,
     LogOut: icon,
-    Monitor: icon,
     Route: icon,
     ShieldCheck: icon,
     Trash2: icon,
@@ -35,6 +36,7 @@ vi.mock('../../session', () => ({ useSession }));
 vi.mock('../feed/DraftProvider', () => ({
   useDraftRecovery: () => ({ signingIn: false }),
 }));
+vi.mock('../onboarding', () => ({ replayInterfaceGuide }));
 vi.mock('./DraftLoginLink', () => ({ DraftLoginLink: () => null }));
 vi.mock('./PasskeySettings', () => ({
   PasskeySettings: () => 'パスキーを管理する',
@@ -93,6 +95,12 @@ describe('account management', () => {
     expect(security.getAttribute('aria-expanded')).toBe('true');
     expect(container.textContent).toContain('パスキーを管理する');
     const deleteAccount = action('アカウントを削除する');
+    const panel = document.getElementById(
+      security.getAttribute('aria-controls') ?? '',
+    );
+    expect(panel).toBe(security.nextElementSibling);
+    expect(panel?.contains(deleteAccount)).toBe(true);
+    expect(container.textContent).not.toContain('他のセッションを終了する');
     expect(deleteAccount.closest('[aria-hidden="true"]')).toBeNull();
     expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
 
@@ -100,6 +108,42 @@ describe('account management', () => {
     expect(security.getAttribute('aria-expanded')).toBe('false');
     expect(deleteAccount.closest('[aria-hidden="true"]')).not.toBeNull();
     expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  });
+
+  it('lets a signed-out rider replay the guide from My Page', async () => {
+    useSession.mockReturnValue({ status: 'ready', user: null });
+    await act(() => root.render(<AccountScreen onOpenRoutes={() => {}} />));
+    await act(() => action('使い方を見る').click());
+    expect(replayInterfaceGuide).toHaveBeenCalledOnce();
+  });
+
+  it('retries a session restore through the scroll surface', async () => {
+    const pending = Promise.withResolvers<void>();
+    const retry = vi.fn(() => pending.promise);
+    useSession.mockReturnValue({
+      status: 'ready',
+      user: null,
+      restoreError: '通信できませんでした。',
+      retry,
+    });
+    await act(() => root.render(<AccountScreen />));
+
+    expect(container.textContent).toContain(
+      '上にスクロールすると更新できます。',
+    );
+    expect(container.textContent).not.toContain('再試行する');
+    const scroller = container.querySelector(
+      '[aria-busy="false"][tabindex="0"]',
+    );
+    if (!scroller) throw new Error('Refreshable scroll view missing');
+    const gesture = () =>
+      new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true });
+    await act(() => scroller.dispatchEvent(gesture()));
+    expect(scroller.getAttribute('aria-busy')).toBe('true');
+    await act(() => scroller.dispatchEvent(gesture()));
+    expect(retry).toHaveBeenCalledOnce();
+    await act(() => pending.resolve());
+    expect(scroller.getAttribute('aria-busy')).toBe('false');
   });
 
   it('keeps a pending email association when the panel is closed and reopened', async () => {

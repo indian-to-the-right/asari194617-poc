@@ -1,4 +1,5 @@
 import {
+  CircleHelp,
   KeyRound,
   LogOut,
   Route,
@@ -6,7 +7,7 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { type Ref, useEffect, useRef, useState } from 'react';
 import { Keyboard, Linking, Platform, StyleSheet, View } from 'react-native';
 
 import { api, messageForError } from '../../api';
@@ -14,6 +15,7 @@ import { useSession } from '../../session';
 import {
   Button,
   Card,
+  refreshInstruction,
   Row,
   ScreenHeader,
   SettingsGroup,
@@ -24,13 +26,14 @@ import {
   useTheme,
 } from '../../ui';
 import { useDraftRecovery } from '../feed/DraftProvider';
+import { replayInterfaceGuide } from '../onboarding';
 import { DraftLoginLink } from './DraftLoginLink';
 import { AuthError, AuthPage } from './AuthPage';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { passkeyErrorMessage } from './passkeyErrors';
-import { PasskeySettings } from './PasskeySettings';
+import { PasskeySettings, type PasskeySettingsHandle } from './PasskeySettings';
 import { getPasskey, isPasskeySupported } from './passkeys';
-import { LogoutNotice, OtherSessions } from './SessionControls';
+import { LogoutNotice } from './SessionControls';
 
 const styles = StyleSheet.create({
   identity: { flex: 1 },
@@ -41,7 +44,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  hidden: { display: 'none' },
+  accountActions: { borderTopWidth: StyleSheet.hairlineWidth },
 });
 
 type AccountScreenProps = {
@@ -125,8 +128,10 @@ function EmailForm({
     }
   }
 
+  const Container = link ? View : Card;
+
   return (
-    <Card style={{ gap: spacing.md }}>
+    <Container style={{ gap: spacing.md }}>
       {link ? (
         <>
           <ThemedText accessibilityRole="header" variant="subheading">
@@ -195,7 +200,7 @@ function EmailForm({
         />
       ) : null}
       <MigrationHelp />
-    </Card>
+    </Container>
   );
 }
 
@@ -262,9 +267,13 @@ function SavedRoutesRow({ onPress }: { onPress: () => void }) {
 }
 
 function AccountDetails({
+  passkeySettingsRef,
   supported,
   onOpenRoutes,
-}: Pick<AccountScreenProps, 'onOpenRoutes'> & { supported: boolean }) {
+}: Pick<AccountScreenProps, 'onOpenRoutes'> & {
+  passkeySettingsRef: Ref<PasskeySettingsHandle>;
+  supported: boolean;
+}) {
   const { user, token, signOut, deleteAccount } = useSession();
   const { colors, spacing } = useTheme();
   const [security, setSecurity] = useState<'unopened' | 'open' | 'closed'>(
@@ -315,7 +324,7 @@ function AccountDetails({
 
   return (
     <>
-      <ScreenHeader title="アカウントを管理する" />
+      <ScreenHeader title="マイページ" />
       <Card>
         <Row style={{ gap: spacing.md }}>
           <View
@@ -344,38 +353,42 @@ function AccountDetails({
           icon={<ShieldCheck color={colors.primary} size={20} />}
           label="ログインとセキュリティ"
           onPress={toggleSecurity}
+          panel={
+            security !== 'unopened' ? (
+              <>
+                {!user.has_email ? (
+                  <EmailForm link />
+                ) : token ? (
+                  <PasskeySettings
+                    ref={passkeySettingsRef}
+                    supported={supported}
+                    token={token}
+                    visible={securityOpen}
+                  />
+                ) : null}
+                <View
+                  style={[
+                    styles.accountActions,
+                    { borderColor: colors.border },
+                  ]}
+                >
+                  <SettingsRow
+                    icon={<LogOut color={colors.text} size={18} />}
+                    label="ログアウトする"
+                    onPress={() => setAction('logout')}
+                  />
+                  <SettingsRow
+                    icon={<Trash2 color={colors.danger} size={18} />}
+                    label="アカウントを削除する"
+                    onPress={() => setAction('delete')}
+                  />
+                </View>
+              </>
+            ) : null
+          }
         />
       </SettingsGroup>
       <LogoutNotice />
-      {security !== 'unopened' ? (
-        <View
-          accessibilityElementsHidden={!securityOpen}
-          aria-hidden={!securityOpen}
-          importantForAccessibility={
-            securityOpen ? 'auto' : 'no-hide-descendants'
-          }
-          style={[{ gap: spacing.md }, !securityOpen && styles.hidden]}
-        >
-          {!user.has_email ? (
-            <EmailForm link />
-          ) : token ? (
-            <PasskeySettings supported={supported} token={token} />
-          ) : null}
-          <SettingsGroup>
-            <OtherSessions />
-            <SettingsRow
-              icon={<LogOut color={colors.text} size={18} />}
-              label="ログアウトする"
-              onPress={() => setAction('logout')}
-            />
-            <SettingsRow
-              icon={<Trash2 color={colors.danger} size={18} />}
-              label="アカウントを削除する"
-              onPress={() => setAction('delete')}
-            />
-          </SettingsGroup>
-        </View>
-      ) : null}
       {action ? (
         <ConfirmationDialog
           action={deleting ? '削除する' : 'ログアウトする'}
@@ -406,7 +419,11 @@ export function AccountScreen({
   onBack,
 }: AccountScreenProps = {}) {
   const { restoreError, retry, status, user } = useSession();
+  const { colors } = useTheme();
   const [supported, setSupported] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshPending = useRef(false);
+  const passkeySettingsRef = useRef<PasskeySettingsHandle>(null);
   useEffect(() => {
     let active = true;
     void isPasskeySupported().then((available) => {
@@ -417,21 +434,39 @@ export function AccountScreen({
     };
   }, []);
 
+  async function refresh() {
+    if (refreshPending.current) return;
+    refreshPending.current = true;
+    setRefreshing(true);
+    try {
+      if (restoreError) await retry();
+      else await passkeySettingsRef.current?.refresh();
+    } finally {
+      refreshPending.current = false;
+      setRefreshing(false);
+    }
+  }
+
   return (
-    <AuthPage tab={!onBack}>
+    <AuthPage
+      tab={!onBack}
+      onRefresh={
+        restoreError || user?.has_email ? () => void refresh() : undefined
+      }
+      refreshing={refreshing}
+    >
       {status === 'loading' ? (
         <State loading title="ログイン状態を確認しています" />
       ) : restoreError ? (
         <State
-          actionLabel="再試行する"
-          message={restoreError}
-          onAction={() => void retry()}
+          message={`${restoreError} ${refreshInstruction()}`}
           title="ログイン状態を確認できませんでした"
         />
       ) : user ? (
         <AccountDetails
           key={user.id}
           onOpenRoutes={onOpenRoutes}
+          passkeySettingsRef={passkeySettingsRef}
           supported={supported}
         />
       ) : (
@@ -441,6 +476,14 @@ export function AccountScreen({
         <SettingsGroup>
           <SavedRoutesRow onPress={onOpenRoutes} />
         </SettingsGroup>
+      ) : null}
+      {!onBack && onOpenRoutes && status === 'ready' && !restoreError ? (
+        <Button
+          icon={<CircleHelp color={colors.mutedText} size={18} />}
+          label="使い方を見る"
+          onPress={() => void replayInterfaceGuide()}
+          variant="ghost"
+        />
       ) : null}
       {onBack ? <Button label="戻る" onPress={onBack} variant="ghost" /> : null}
     </AuthPage>

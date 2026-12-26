@@ -12,16 +12,25 @@ const styles = StyleSheet.create({
 export function AuthPage({
   children,
   tab = false,
+  onRefresh,
+  refreshing,
 }: {
   children: ReactNode;
   tab?: boolean;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }) {
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={styles.expand}
     >
-      <Screen contentStyle={styles.content} edges={tab ? tabEdges : undefined}>
+      <Screen
+        contentStyle={styles.content}
+        edges={tab ? tabEdges : undefined}
+        onRefresh={onRefresh}
+        refreshing={refreshing}
+      >
         {children}
       </Screen>
     </KeyboardAvoidingView>

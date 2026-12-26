@@ -2,58 +2,84 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, StyleSheet, View } from 'react-native';
 
 import { ApiError, api } from '../../api';
-import { Card, State, useTheme } from '../../ui';
+import { Card, refreshInstruction, State, useTheme } from '../../ui';
 import type { MapPreviewProps } from './types';
 
+export function canCenterMapOnLocation() {
+  return false;
+}
+
 export function MapPreview({
-  height,
   selectedSpot,
   token,
   onRequireAccount,
   fallback,
+  mapPadding,
+  refreshKey = 0,
 }: MapPreviewProps) {
-  const { isDark } = useTheme();
+  const { colors, isDark, spacing } = useTheme();
 
-  if (fallback !== undefined) return fallback;
-
-  if (!token) {
-    return (
-      <Card style={styles.notice}>
-        <State
-          title="地図を見るにはログインしてください"
-          actionLabel="ログインする"
-          onAction={onRequireAccount}
-        />
+  const surface =
+    fallback ??
+    (selectedSpot && token ? (
+      <StaticMap
+        key={`${selectedSpot.id}:${isDark}`}
+        spotId={selectedSpot.id}
+        spotName={selectedSpot.name}
+        token={token}
+        dark={isDark}
+        revision={refreshKey}
+      />
+    ) : (
+      <Card>
+        {selectedSpot ? (
+          <State
+            title="地図を見るにはログインしてください"
+            actionLabel="ログインする"
+            onAction={onRequireAccount}
+          />
+        ) : (
+          <State title="スポットを選ぶと地図を表示します" />
+        )}
       </Card>
-    );
-  }
+    ));
 
   return (
-    <StaticMap
-      key={`${selectedSpot.id}:${isDark}`}
-      height={height}
-      spotId={selectedSpot.id}
-      spotName={selectedSpot.name}
-      token={token}
-      dark={isDark}
-    />
+    <View
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          backgroundColor: colors.surfaceSubtle,
+          paddingTop: mapPadding.top,
+          paddingBottom: mapPadding.bottom,
+          paddingHorizontal: spacing.md,
+        },
+      ]}
+    >
+      <View style={styles.preview}>{surface}</View>
+    </View>
   );
 }
 
 type StaticMapProps = {
-  height: number;
   spotId: number;
   spotName: string;
   token: string;
   dark: boolean;
+  revision: number;
 };
 
 type ImageResult =
   | { token: string; revision: number; url: string }
   | { token: string; revision: number; error: string; canRetry: boolean };
 
-function StaticMap({ height, spotId, spotName, token, dark }: StaticMapProps) {
-  const [revision, setRevision] = useState(0);
+function StaticMap({
+  spotId,
+  spotName,
+  token,
+  dark,
+  revision,
+}: StaticMapProps) {
   const [result, setResult] = useState<ImageResult>();
 
   useEffect(() => {
@@ -90,10 +116,9 @@ function StaticMap({ height, spotId, spotName, token, dark }: StaticMapProps) {
     return (
       <State
         title={result.error}
-        actionLabel={result.canRetry ? '再読み込みする' : undefined}
-        onAction={
+        message={
           result.canRetry
-            ? () => setRevision((previous) => previous + 1)
+            ? `地図の情報を開いてください。${refreshInstruction()}`
             : undefined
         }
       />
@@ -102,7 +127,7 @@ function StaticMap({ height, spotId, spotName, token, dark }: StaticMapProps) {
 
   return (
     <GoogleMapImage
-      height={height}
+      key={result.url}
       url={result.url}
       spotName={spotName}
       onError={() => {
@@ -118,18 +143,12 @@ function StaticMap({ height, spotId, spotName, token, dark }: StaticMapProps) {
 }
 
 type GoogleMapImageProps = {
-  height: number;
   url: string;
   spotName: string;
   onError: () => void;
 };
 
-function GoogleMapImage({
-  height,
-  url,
-  spotName,
-  onError,
-}: GoogleMapImageProps) {
+function GoogleMapImage({ url, spotName, onError }: GoogleMapImageProps) {
   const [loaded, setLoaded] = useState(false);
   const { colors, radius } = useTheme();
 
@@ -138,7 +157,6 @@ function GoogleMapImage({
       style={[
         styles.imageFrame,
         {
-          height,
           borderRadius: radius.lg,
           backgroundColor: colors.surfaceSubtle,
         },
@@ -149,7 +167,7 @@ function GoogleMapImage({
         accessibilityLabel={`${spotName}のGoogle マップ`}
         source={{ uri: url }}
         resizeMode="contain"
-        style={[StyleSheet.absoluteFill, { height, width: '100%' }]}
+        style={[StyleSheet.absoluteFill, styles.image]}
         onLoad={() => setLoaded(true)}
         onError={onError}
       />
@@ -164,6 +182,7 @@ function GoogleMapImage({
 }
 
 const styles = StyleSheet.create({
-  notice: { padding: 0 },
-  imageFrame: { alignItems: 'center', justifyContent: 'center' },
+  preview: { flex: 1, justifyContent: 'center' },
+  imageFrame: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  image: { height: '100%', width: '100%' },
 });

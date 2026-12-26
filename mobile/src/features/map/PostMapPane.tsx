@@ -1,12 +1,6 @@
-import { ExternalLink, MapPin, RefreshCw } from 'lucide-react-native';
+import { ExternalLink, MapPin } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
-import {
-  Linking,
-  ScrollView,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { Linking, ScrollView, StyleSheet } from 'react-native';
 
 import { usePosts } from '@/features/feed/usePosts';
 import { useSession } from '@/session';
@@ -14,14 +8,14 @@ import {
   Button,
   Card,
   Chip,
-  IconButton,
+  refreshInstruction,
   Row,
   State,
   ThemedText,
   useTheme,
 } from '@/ui';
 
-import { MapPreview } from './MapPreview';
+import { MapWorkspace } from './MapWorkspace';
 import { groupPostsBySpot } from './postGroups';
 import type { MapPoint } from './types';
 
@@ -29,22 +23,40 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', {
   dateStyle: 'short',
   timeStyle: 'short',
 });
-
-type PostMapProps = { onOpenSpot: (id: number) => void };
+type PostMapProps = {
+  onOpenSpot: (id: number) => void;
+  onBack?: () => void;
+  onExpand?: (selectedSpotId?: number) => void;
+  initiallyFullScreen?: boolean;
+  initialSpotId?: number;
+  active?: boolean;
+};
 
 export function PostMapPane(props: PostMapProps) {
   const { user, token } = useSession();
-  return <PostMapContent key={user?.id ?? 'guest'} token={token} {...props} />;
+  return (
+    <PostMapContent
+      key={`${user?.id ?? 'guest'}:${props.initialSpotId ?? ''}`}
+      token={token}
+      {...props}
+    />
+  );
 }
 
 function PostMapContent({
   onOpenSpot,
+  onBack,
+  onExpand,
+  initiallyFullScreen,
+  initialSpotId,
+  active = true,
   token,
 }: PostMapProps & { token: string | null }) {
-  const [selectedId, setSelectedId] = useState<number>();
-  const { page, refresh, loadMore, retry } = usePosts(undefined, token, true);
+  const [selectedId, setSelectedId] = useState(initialSpotId);
+  const { page, loadMore, retry } = usePosts(undefined, token, true, {
+    active,
+  });
   const { colors, spacing } = useTheme();
-  const { height } = useWindowDimensions();
   const groups = useMemo(() => groupPostsBySpot(page.posts), [page.posts]);
   const spots = useMemo(() => groups.map((group) => group.spot), [groups]);
   const focused = groups.find((group) => group.spot.id === selectedId);
@@ -52,30 +64,33 @@ function PostMapContent({
   const loading = page.phase === 'initial' || page.phase === 'refresh';
 
   return (
-    <View style={{ gap: spacing.md }}>
+    <MapWorkspace
+      drawerTitle={selected?.spot.name ?? '場所が付いた投稿'}
+      drawerSummary={
+        selected
+          ? `投稿を${selected.posts.length}件表示しています`
+          : page.problem?.message
+      }
+      selectedSpot={selected?.spot}
+      focusedSpot={focused?.spot}
+      spots={spots}
+      onSelect={setSelectedId}
+      fallback={
+        selected ? (
+          <MapsLookup key={selected.spot.id} spot={selected.spot} />
+        ) : undefined
+      }
+      onBack={onBack}
+      onExpand={onExpand}
+      initiallyFullScreen={initiallyFullScreen}
+      onRefresh={retry}
+      refreshing={page.phase === 'refresh'}
+    >
       {selected ? (
         <>
-          <MapPreview
-            height={Math.min(330, Math.max(150, Math.round(height * 0.33)))}
-            selectedSpot={selected.spot}
-            focusedSpot={focused?.spot}
-            spots={spots}
-            onSelect={setSelectedId}
-            fallback={
-              <MapsLookup key={selected.spot.id} spot={selected.spot} />
-            }
-          />
-          <Row style={styles.spreadRow}>
-            <ThemedText accessibilityRole="header" variant="subheading">
-              投稿がある場所を選ぶ
-            </ThemedText>
-            <IconButton
-              disabled={page.phase !== 'idle'}
-              icon={<RefreshCw color={colors.primary} size={18} />}
-              label="地図の投稿を読み直す"
-              onPress={refresh}
-            />
-          </Row>
+          <ThemedText accessibilityRole="header" variant="subheading">
+            投稿がある場所を選ぶ
+          </ThemedText>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -91,19 +106,11 @@ function PostMapContent({
               />
             ))}
           </ScrollView>
-          <Card>
-            <ThemedText accessibilityRole="header" variant="heading">
-              {selected.spot.name}
-            </ThemedText>
-            <ThemedText variant="small" tone="muted">
-              投稿を{selected.posts.length}件表示しています
-            </ThemedText>
-            <Button
-              label="スポットを見る"
-              onPress={() => onOpenSpot(selected.spot.id)}
-              variant="secondary"
-            />
-          </Card>
+          <Button
+            label="スポットを見る"
+            onPress={() => onOpenSpot(selected.spot.id)}
+            variant="secondary"
+          />
           {selected.posts.map((post) => {
             const postedAt = new Date(post.created_at);
             return (
@@ -126,18 +133,10 @@ function PostMapContent({
       ) : loading ? (
         <State loading title="場所が付いた投稿を読み込んでいます" />
       ) : !page.problem ? (
-        <State
-          title="場所が付いた投稿がありません"
-          actionLabel="読み直す"
-          onAction={refresh}
-        />
+        <State title="場所が付いた投稿がありません" />
       ) : null}
       {page.problem ? (
-        <State
-          title={page.problem.message}
-          actionLabel="読み直す"
-          onAction={retry}
-        />
+        <State title={page.problem.message} message={refreshInstruction()} />
       ) : page.nextCursor !== null ? (
         <Button
           label="さらに投稿を読む"
@@ -147,7 +146,7 @@ function PostMapContent({
           variant="secondary"
         />
       ) : null}
-    </View>
+    </MapWorkspace>
   );
 }
 

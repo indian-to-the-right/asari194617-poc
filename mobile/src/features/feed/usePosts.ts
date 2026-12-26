@@ -6,6 +6,7 @@ import {
   useRef,
   useSyncExternalStore,
 } from 'react';
+import { AppState } from 'react-native';
 
 import { api, messageForError, type Post, type PostFilters } from '@/api';
 
@@ -21,12 +22,59 @@ import {
   type PostCursor,
 } from './postPage';
 
+type NearbyPosts = Required<
+  Pick<PostFilters, 'near_latitude' | 'near_longitude' | 'radius_km'>
+>;
+type Scope = {
+  spotId?: number;
+  token: string | null;
+  located: boolean;
+} & Partial<NearbyPosts>;
+type ScopedPage = { scope: Scope | null; page: typeof initialPage };
+
+const nearbyRefreshInterval = 25_000;
+
+function updateScope(
+  previous: ScopedPage,
+  event: { scope: Scope; action: Parameters<typeof updatePostPage>[1] },
+): ScopedPage {
+  return {
+    scope: event.scope,
+    page: updatePostPage(
+      previous.scope === event.scope ? previous.page : initialPage,
+      event.action,
+    ),
+  };
+}
+
 export function usePosts(
   spotId: number | undefined,
   token: string | null,
   located = false,
+  {
+    active: enabled = true,
+    nearby,
+  }: { active?: boolean; nearby?: NearbyPosts } = {},
 ) {
-  const [page, dispatch] = useReducer(updatePostPage, initialPage);
+  const latitude = nearby?.near_latitude;
+  const longitude = nearby?.near_longitude;
+  const radius = nearby?.radius_km;
+  const scope = useMemo<Scope>(
+    () => ({
+      spotId,
+      token,
+      located,
+      near_latitude: latitude,
+      near_longitude: longitude,
+      radius_km: radius,
+    }),
+    [spotId, token, located, latitude, longitude, radius],
+  );
+  const [scoped, dispatch] = useReducer(updateScope, {
+    scope: null,
+    page: initialPage,
+  });
+  const page = scoped.scope === scope ? scoped.page : initialPage;
   const updates = useMemo(() => postChangesFor(token), [token]);
   const changes = useSyncExternalStore(
     updates.subscribe,
@@ -37,11 +85,8 @@ export function usePosts(
     () => visiblePosts(page.posts, changes),
     [page.posts, changes],
   );
-  const scope = useMemo(
-    () => ({ spotId, token, located }),
-    [spotId, token, located],
-  );
   const loadedScope = useRef<typeof scope | null>(null);
+  const focusedScope = useRef<Scope | null>(null);
   const completedOlderPage = useRef<{
     scope: typeof scope;
     bound: PostCursor;
@@ -49,6 +94,7 @@ export function usePosts(
   const active = useRef<{
     controller: AbortController;
     phase: LoadPhase;
+    silent: boolean;
   } | null>(null);
   const cancel = useCallback(() => {
     active.current?.controller.abort();
@@ -56,23 +102,34 @@ export function usePosts(
   }, []);
 
   const read = useCallback(
-    async (phase: LoadPhase, direction: PageDirection, bound?: PostCursor) => {
+    async (
+      phase: LoadPhase,
+      direction: PageDirection,
+      bound?: PostCursor,
+      silent = false,
+    ) => {
+      if (!enabled || focusedScope.current !== scope) return;
       if (
         active.current &&
-        (phase !== 'refresh' || active.current.phase === 'refresh')
+        (silent ||
+          (!active.current.silent &&
+            (phase !== 'refresh' || active.current.phase === 'refresh')))
       )
         return;
       cancel();
       const controller = new AbortController();
       const atStart = updates.getSnapshot();
-      active.current = { controller, phase };
-      dispatch({ type: 'load', phase });
+      active.current = { controller, phase, silent };
+      if (!silent) dispatch({ scope, action: { type: 'load', phase } });
 
       function fetchPage(filters: PostFilters) {
         return api.listPosts(
           {
             spot_id: scope.spotId,
             located: scope.located || undefined,
+            near_latitude: scope.near_latitude,
+            near_longitude: scope.near_longitude,
+            radius_km: scope.radius_km,
             ...filters,
           },
           scope.token,
@@ -101,50 +158,74 @@ export function usePosts(
           if (direction === 'older' && bound) {
             completedOlderPage.current = { scope, bound };
           }
-          dispatch({ type: 'loaded', results, direction });
+          dispatch({ scope, action: { type: 'loaded', results, direction } });
         }
       } catch (error) {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !silent) {
           dispatch({
-            type: 'failed',
-            message: messageForError(error, '投稿を読み込めませんでした。'),
-            phase,
+            scope,
+            action: {
+              type: 'failed',
+              message: messageForError(error, '投稿を読み込めませんでした。'),
+              phase,
+            },
           });
         }
       } finally {
         if (active.current?.controller === controller) active.current = null;
       }
     },
-    [cancel, scope, updates],
+    [cancel, enabled, scope, updates],
   );
 
   useFocusEffect(
     useCallback(() => {
+      if (!enabled) return;
+      focusedScope.current = scope;
       if (loadedScope.current !== scope) void read('initial', 'start');
       return () => {
+        focusedScope.current = null;
         if (!active.current) return;
         cancel();
-        dispatch({ type: 'cancel' });
+        dispatch({ scope, action: { type: 'cancel' } });
       };
-    }, [cancel, read, scope]),
+    }, [cancel, enabled, read, scope]),
   );
 
-  function prepend(post: Post) {
-    cancel();
-    dispatch({ type: 'prepend', post });
-  }
-
-  function setLiked(id: number, liked: boolean) {
-    const post = posts.find((item) => item.id === id);
-    if (post) updates.setLiked(post, liked);
-  }
-
-  function refresh() {
+  const refresh = useCallback(() => {
     if (page.newestCursor) {
       void read('refresh', 'newer', page.newestCursor);
     } else {
       void read('refresh', 'start');
     }
+  }, [page.newestCursor, read]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!enabled || latitude === undefined || page.phase !== 'idle') return;
+      const timer = setInterval(() => {
+        if (AppState.currentState !== 'active') return;
+        const cursor = page.newestCursor;
+        void read(
+          'refresh',
+          cursor ? 'newer' : 'start',
+          cursor ?? undefined,
+          true,
+        );
+      }, nearbyRefreshInterval);
+      return () => clearInterval(timer);
+    }, [enabled, latitude, page.newestCursor, page.phase, read]),
+  );
+
+  function prepend(post: Post) {
+    if (focusedScope.current !== scope) return;
+    cancel();
+    dispatch({ scope, action: { type: 'prepend', post } });
+  }
+
+  function setLiked(id: number, liked: boolean) {
+    const post = posts.find((item) => item.id === id);
+    if (post) updates.setLiked(post, liked);
   }
 
   function loadMore() {
@@ -155,13 +236,13 @@ export function usePosts(
     void read('more', 'older', page.nextCursor);
   }
 
-  function retry() {
+  const retry = useCallback(() => {
     if (page.problem?.phase === 'more' && page.nextCursor) {
       void read('more', 'older', page.nextCursor);
     } else {
       refresh();
     }
-  }
+  }, [page.nextCursor, page.problem, read, refresh]);
 
   return {
     page: { ...page, posts },

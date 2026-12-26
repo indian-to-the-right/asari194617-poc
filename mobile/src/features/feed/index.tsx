@@ -1,42 +1,60 @@
 import { useIsFocused } from 'expo-router';
 import { Pencil } from 'lucide-react-native';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   FlatList,
-  RefreshControl,
+  Platform,
   StyleSheet,
   View,
   type ListRenderItemInfo,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api, messageForError, type Post } from '@/api';
+import { nearbyQuery, useRiderLocation } from '@/features/location';
+import { GuideAnchor } from '@/features/onboarding';
 import { useSession } from '@/session';
-import { Button, Row, Screen, State, ThemedText, useTheme } from '@/ui';
+import {
+  Button,
+  Chip,
+  GlassSurface,
+  IconButton,
+  refreshInstruction,
+  Row,
+  Screen,
+  State,
+  ThemedText,
+  useScrollRefresh,
+  useTheme,
+} from '@/ui';
 
 import { useDraftRecovery } from './DraftProvider';
+import { NearbySpots } from './NearbySpots';
 import { PostCard } from './PostCard';
 import { PostDialog, type PostAction } from './PostDialog';
 import { usePosts } from './usePosts';
 
 const styles = StyleSheet.create({
   content: { flex: 1, padding: 0, gap: 0 },
-  toolbar: { justifyContent: 'space-between' },
-  toolbarHeading: { flex: 1 },
+  toolbar: { flexWrap: 'wrap' },
+  fab: { position: 'absolute', zIndex: 1 },
+  fabButton: { minHeight: 56, minWidth: 56 },
   spotHeader: { justifyContent: 'space-between', flexWrap: 'wrap' },
 });
 const keepPosition = { minIndexForVisible: 0, autoscrollToTopThreshold: 24 };
-const refreshAction = [{ name: 'refresh', label: '新着を読み込む' }];
 
 type FeedProps = {
   onOpenSpot: (id: number) => void;
   onRequireAccount: () => void;
   header?: ReactNode;
   embedded?: boolean;
+  active?: boolean;
 };
 type PostsProps = Omit<FeedProps, 'onOpenSpot'> & {
   onOpenSpot?: FeedProps['onOpenSpot'];
   spotId?: number;
   spotName?: string;
+  refreshRevision?: number;
 };
 
 function Posts({
@@ -46,14 +64,49 @@ function Posts({
   onRequireAccount,
   header,
   embedded = false,
+  active = true,
+  refreshRevision,
 }: PostsProps) {
-  const { colors, spacing } = useTheme();
+  const { colors, radius, spacing } = useTheme();
+  const { bottom } = useSafeAreaInsets();
   const { status, user, token } = useSession();
-  const { page, refresh, loadMore, retry, prepend, remove, setLiked } =
-    usePosts(spotId, token);
+  const location = useRiderLocation();
   const focused = useIsFocused();
+  const timeline = spotId === undefined;
+  const [nearbySelected, setNearbySelected] = useState(false);
+  const [spotsRevision, setSpotsRevision] = useState(0);
+  const nearby = useMemo(
+    () =>
+      nearbySelected && location.coordinates
+        ? nearbyQuery(location.coordinates)
+        : undefined,
+    [location.coordinates, nearbySelected],
+  );
+  const ready = active && (!nearbySelected || nearby !== undefined);
+  const { page, loadMore, retry, prepend, remove, setLiked } = usePosts(
+    spotId,
+    token,
+    false,
+    { active: ready, nearby },
+  );
+  const lastRevision = useRef(refreshRevision);
+  useEffect(() => {
+    if (lastRevision.current === refreshRevision) return;
+    lastRevision.current = refreshRevision;
+    retry();
+  }, [refreshRevision, retry]);
+
+  function reload() {
+    retry();
+    if (nearby) setSpotsRevision((revision) => revision + 1);
+  }
+
+  const refreshProps = useScrollRefresh(
+    ready ? reload : undefined,
+    page.phase === 'refresh',
+  );
   const recovery = useDraftRecovery();
-  const draft = spotId === undefined && focused ? recovery.draft : null;
+  const draft = timeline && focused && active ? recovery.draft : null;
   const [dialog, setDialog] = useState<PostAction | null>(null);
   const [likesInFlight, setLikesInFlight] = useState<ReadonlySet<number>>(
     new Set(),
@@ -115,11 +168,10 @@ function Posts({
       body,
       idempotencyKey,
     });
-    if (created) prepend(created);
+    if (created && !nearbySelected) prepend(created);
     setNotice({ text: created ? '投稿しました。' : '報告を送りました。' });
   }
 
-  const timeline = spotId === undefined;
   function renderPost(post: Post) {
     return (
       <PostCard
@@ -143,11 +195,36 @@ function Posts({
       onPress={() => open({ kind: 'compose', spotId, spotName })}
     />
   );
-  const empty = page.problem ? null : page.phase === 'initial' ||
+  const locationRequired = nearbySelected && !nearby;
+  const empty = locationRequired ? (
+    <State
+      actionLabel="現在地を使う"
+      loading={location.status === 'requesting'}
+      message={
+        location.status === 'denied'
+          ? '端末の設定で位置情報を許可してください。'
+          : location.status === 'unavailable'
+            ? '端末で位置情報を取得できる状態か確認してください。'
+            : '位置情報を許可すると、近くの投稿やスポットを表示します。'
+      }
+      onAction={
+        location.status === 'requesting'
+          ? undefined
+          : () => void location.requestLocation()
+      }
+      title={
+        location.status === 'requesting'
+          ? '現在地を確認しています'
+          : '近くを探す'
+      }
+    />
+  ) : page.problem ? null : page.phase === 'initial' ||
     page.phase === 'refresh' ? (
     <State loading title="投稿を読み込んでいます" />
   ) : (
-    <State title="まだ投稿がありません" />
+    <State
+      title={nearby ? '近くの投稿はまだありません' : 'まだ投稿がありません'}
+    />
   );
   const banner = notice ? (
     <ThemedText
@@ -159,11 +236,7 @@ function Posts({
     </ThemedText>
   ) : null;
   const failed = page.problem ? (
-    <State
-      title={page.problem.message}
-      actionLabel="読み直す"
-      onAction={retry}
-    />
+    <State message={refreshInstruction()} title={page.problem.message} />
   ) : null;
   const more =
     page.phase === 'more' ? (
@@ -187,7 +260,7 @@ function Posts({
       <View style={{ gap: spacing.md }}>
         <Row style={styles.spotHeader}>
           <ThemedText accessibilityRole="header" variant="heading">
-            この場所の投稿を読む
+            この場所の投稿
           </ThemedText>
           {compose}
         </Row>
@@ -203,31 +276,50 @@ function Posts({
     );
   }
 
+  const scope = (
+    <Row style={styles.toolbar}>
+      <Chip
+        label="すべて"
+        onPress={() => {
+          if (!nearbySelected) return;
+          setNearbySelected(false);
+          location.stopLocation();
+        }}
+        selected={!nearbySelected}
+      />
+      <GuideAnchor target="nearby">
+        <Chip
+          label="近く"
+          onPress={() => setNearbySelected(true)}
+          selected={nearbySelected}
+        />
+      </GuideAnchor>
+    </Row>
+  );
   return (
     <Screen
       scroll={false}
       edges={embedded ? [] : ['top', 'left', 'right']}
       contentStyle={styles.content}
     >
-      <Row
-        style={[
-          styles.toolbar,
-          { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
-        ]}
+      <View
+        style={{
+          gap: spacing.sm,
+          paddingHorizontal: spacing.lg,
+          paddingVertical: spacing.sm,
+        }}
       >
-        <View style={styles.toolbarHeading}>
-          {header ??
-            (embedded ? null : (
-              <ThemedText accessibilityRole="header" variant="title">
-                投稿を読む
-              </ThemedText>
-            ))}
-        </View>
-        {compose}
-      </Row>
+        {header ??
+          (embedded ? null : (
+            <ThemedText accessibilityRole="header" variant="title">
+              投稿
+            </ThemedText>
+          ))}
+        {scope}
+      </View>
       <FlatList
-        accessibilityActions={refreshAction}
-        contentContainerStyle={{ paddingBottom: spacing.lg }}
+        {...refreshProps}
+        contentContainerStyle={{ paddingBottom: 64 + spacing.xl }}
         contentInsetAdjustmentBehavior="always"
         data={page.posts}
         keyExtractor={(post) => String(post.id)}
@@ -236,32 +328,50 @@ function Posts({
           (page.problem?.phase === 'more' ? failed : more) ?? undefined
         }
         ListHeaderComponent={
-          page.problem && page.problem.phase !== 'more' ? (
-            <>
-              {banner}
-              {failed}
-            </>
-          ) : (
-            (banner ?? undefined)
-          )
+          <>
+            {nearby && onOpenSpot ? (
+              <NearbySpots
+                active={active && focused}
+                filters={nearby}
+                onOpenSpot={onOpenSpot}
+                revision={spotsRevision}
+                token={token}
+              />
+            ) : null}
+            {banner}
+            {page.problem?.phase !== 'more' ? failed : null}
+          </>
         }
         maintainVisibleContentPosition={keepPosition}
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === 'refresh') refresh();
-        }}
         onEndReached={loadMore}
         onEndReachedThreshold={0.5}
-        refreshControl={
-          <RefreshControl
-            colors={[colors.primary]}
-            onRefresh={refresh}
-            refreshing={page.phase === 'refresh'}
-            tintColor={colors.primary}
-          />
-        }
         renderItem={({ item }: ListRenderItemInfo<Post>) => renderPost(item)}
-        style={styles.content}
+        style={[styles.content, refreshProps.style]}
       />
+      <GuideAnchor
+        style={[
+          styles.fab,
+          {
+            bottom: spacing.lg + (Platform.OS === 'ios' ? bottom : 0),
+            right: spacing.lg,
+          },
+        ]}
+        target="compose"
+      >
+        <GlassSurface
+          interactive
+          style={{ borderRadius: radius.pill, padding: spacing.xs }}
+        >
+          <IconButton
+            disabled={status === 'loading'}
+            icon={<Pencil color={colors.onPrimary} size={23} />}
+            label="投稿する"
+            onPress={() => open({ kind: 'compose' })}
+            style={[styles.fabButton, { backgroundColor: colors.primary }]}
+            variant="filled"
+          />
+        </GlassSurface>
+      </GuideAnchor>
       {editor}
     </Screen>
   );
@@ -276,6 +386,7 @@ export function SpotPosts(props: {
   spotId: number;
   spotName: string;
   onRequireAccount: () => void;
+  refreshRevision?: number;
 }) {
   const { user } = useSession();
   return <Posts key={`${props.spotId}:${user?.id ?? 'guest'}`} {...props} />;

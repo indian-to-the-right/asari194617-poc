@@ -50,7 +50,6 @@ export function useSession() {
     signInWithPasskey: model.signInWithPasskey,
     register: model.register,
     signOut: model.signOut,
-    signOutOthers: model.signOutOthers,
     deleteAccount: model.deleteAccount,
     retry: model.retry,
   };

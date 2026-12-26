@@ -1,14 +1,10 @@
-import { RefreshCw } from 'lucide-react-native';
-import { RefreshControl } from 'react-native';
-
 import { useSession } from '../../session';
 import {
   Button,
-  IconButton,
+  refreshInstruction,
   Screen,
   ScreenHeader,
   State,
-  useTheme,
 } from '../../ui';
 import { SpotCard } from '../discover/SpotCard';
 import { useSavedSpots } from '../discover/useSpotSearch';
@@ -25,7 +21,6 @@ export function SavedScreen({
   onRequireAccount,
 }: SavedScreenProps) {
   const { restoreError, retry, status, token } = useSession();
-  const { colors } = useTheme();
   const {
     changes,
     toggle,
@@ -39,40 +34,23 @@ export function SavedScreen({
   } = useSavedSpots(token);
   const busy = loading !== null;
 
+  function refreshSaved() {
+    if (restoreError) void retry();
+    else refresh();
+  }
+
   return (
     <Screen
       edges={edges}
-      refreshControl={
-        token ? (
-          <RefreshControl
-            colors={[colors.primary]}
-            onRefresh={refresh}
-            refreshing={loading === 'refresh'}
-            tintColor={colors.primary}
-          />
-        ) : undefined
-      }
+      onRefresh={token || restoreError ? refreshSaved : undefined}
+      refreshing={status === 'loading' || loading === 'refresh'}
     >
-      <ScreenHeader
-        action={
-          token ? (
-            <IconButton
-              disabled={busy}
-              icon={<RefreshCw color={colors.primary} size={20} />}
-              label="更新する"
-              onPress={refresh}
-            />
-          ) : undefined
-        }
-        title="保存した場所を見る"
-      />
+      <ScreenHeader title="保存済み" />
       {status === 'loading' || (token && !spots.length && loading) ? (
         <State loading title="読み込んでいます" />
       ) : restoreError ? (
         <State
-          actionLabel="再試行する"
-          message={restoreError}
-          onAction={() => void retry()}
+          message={`${restoreError}\n${refreshInstruction()}`}
           title="ログイン状態を確認できませんでした"
         />
       ) : !token ? (
@@ -85,11 +63,7 @@ export function SavedScreen({
       ) : (
         <>
           {loadError ? (
-            <State
-              actionLabel="再試行する"
-              onAction={refresh}
-              title={loadError}
-            />
+            <State message={refreshInstruction()} title={loadError} />
           ) : null}
           {!loadError && spots.length === 0 && nextCursor == null ? (
             <State
