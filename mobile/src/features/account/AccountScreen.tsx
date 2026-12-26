@@ -1,6 +1,6 @@
 import { KeyRound, LogOut, Trash2, UserRound } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { Keyboard, StyleSheet, View } from 'react-native';
+import { Keyboard, Linking, Platform, StyleSheet, View } from 'react-native';
 
 import { api, messageForError } from '../../api';
 import { useSession } from '../../session';
@@ -14,11 +14,14 @@ import {
   ThemedText,
   useTheme,
 } from '../../ui';
+import { useDraftRecovery } from '../feed/DraftProvider';
+import { DraftLoginLink } from './DraftLoginLink';
 import { AuthError, AuthPage } from './AuthPage';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { passkeyErrorMessage } from './passkeyErrors';
 import { PasskeySettings } from './PasskeySettings';
 import { getPasskey, isPasskeySupported } from './passkeys';
+import { LogoutNotice, OtherSessions } from './SessionControls';
 
 const styles = StyleSheet.create({
   identity: { flex: 1 },
@@ -39,6 +42,32 @@ type AccountScreenProps = {
 
 type AccountAction = 'logout' | 'delete';
 
+function MigrationHelp() {
+  const [error, setError] = useState<string | null>(null);
+
+  async function openGuide() {
+    setError(null);
+    try {
+      await Linking.openURL(`${api.baseUrl}/auth/migration`);
+    } catch {
+      setError(
+        '案内を開けませんでした。TestFlightで「よりみちライド」のフィードバックから「アカウント復旧希望」とお知らせください。',
+      );
+    }
+  }
+
+  return (
+    <>
+      <Button
+        label="旧版からの移行・アカウントの復旧方法"
+        onPress={() => void openGuide()}
+        variant="ghost"
+      />
+      <AuthError message={error} />
+    </>
+  );
+}
+
 function EmailForm({
   link = false,
   disabled = false,
@@ -47,6 +76,7 @@ function EmailForm({
   disabled?: boolean;
 }) {
   const { requestEmail, requestEmailLink } = useSession();
+  const { signingIn } = useDraftRecovery();
   const { spacing } = useTheme();
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -88,15 +118,24 @@ function EmailForm({
   return (
     <Card style={{ gap: spacing.md }}>
       {link ? (
-        <ThemedText accessibilityRole="header" variant="subheading">
-          メールアドレスを登録する
-        </ThemedText>
+        <>
+          <ThemedText accessibilityRole="header" variant="subheading">
+            メールアドレスを登録する
+          </ThemedText>
+          <ThemedText>
+            以前のパスワードは使えません。ログインの有効期限が切れる前に、この端末でメールのリンクを開いて登録してください。
+          </ThemedText>
+        </>
       ) : null}
       {sent ? (
         <>
-          <ThemedText accessibilityLiveRegion="polite">
-            届いたメールのリンクを開いてください。
-          </ThemedText>
+          {!link && signingIn && Platform.OS === 'web' ? (
+            <DraftLoginLink />
+          ) : (
+            <ThemedText accessibilityLiveRegion="polite">
+              届いたメールのリンクを開いてください。
+            </ThemedText>
+          )}
           <ThemedText tone="muted" variant="small">
             {email.trim()}
           </ThemedText>
@@ -123,7 +162,7 @@ function EmailForm({
       )}
       {!link && !sent ? (
         <ThemedText tone="muted" variant="small">
-          はじめての方も、届いたリンクからアカウントを作れます。
+          初めての方は、届いたリンクからアカウントを作れます。
         </ThemedText>
       ) : null}
       <AuthError message={error} />
@@ -145,6 +184,7 @@ function EmailForm({
           variant="ghost"
         />
       ) : null}
+      <MigrationHelp />
     </Card>
   );
 }
@@ -182,6 +222,7 @@ function SignIn({
   return (
     <>
       <ScreenHeader title="ログインする" />
+      <LogoutNotice />
       <EmailForm disabled={busy} />
       {supported ? (
         <>
@@ -275,6 +316,7 @@ function AccountDetails({
           variant="secondary"
         />
       ) : null}
+      <OtherSessions />
       <Button
         icon={<LogOut color={colors.text} size={18} />}
         label="ログアウトする"
@@ -296,7 +338,9 @@ function AccountDetails({
           message={
             deleting
               ? '投稿や保存したスポットも削除されます。削除した内容は復元できません。'
-              : undefined
+              : user.has_email
+                ? undefined
+                : 'メールアドレスが未登録です。今ログアウトすると、この端末から再ログインできません。先にメールアドレスを登録してください。'
           }
           onCancel={cancel}
           onConfirm={() => void confirm()}

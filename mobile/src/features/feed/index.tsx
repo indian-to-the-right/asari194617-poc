@@ -1,3 +1,4 @@
+import { useIsFocused } from 'expo-router';
 import { Pencil } from 'lucide-react-native';
 import { useRef, useState, type ReactNode } from 'react';
 import {
@@ -12,6 +13,7 @@ import { api, messageForError, type Post } from '@/api';
 import { useSession } from '@/session';
 import { Button, Row, Screen, State, ThemedText, useTheme } from '@/ui';
 
+import { useDraftRecovery } from './DraftProvider';
 import { PostCard } from './PostCard';
 import { PostDialog, type PostAction } from './PostDialog';
 import { usePosts } from './usePosts';
@@ -49,6 +51,9 @@ function Posts({
   const { status, user, token } = useSession();
   const { page, refresh, loadMore, retry, prepend, remove, setLiked } =
     usePosts(spotId, token);
+  const focused = useIsFocused();
+  const recovery = useDraftRecovery();
+  const draft = spotId === undefined && focused ? recovery.draft : null;
   const [dialog, setDialog] = useState<PostAction | null>(null);
   const [likesInFlight, setLikesInFlight] = useState<ReadonlySet<number>>(
     new Set(),
@@ -98,23 +103,20 @@ function Posts({
     body: string,
     idempotencyKey?: string,
   ) {
-    if (!token) throw new Error('Authentication required');
-    if (action.kind === 'compose') {
-      const created = await api.createPost(
-        { body, spot_id: spotId },
-        token,
-        idempotencyKey,
-      );
-      prepend(created);
-      setNotice({ text: '投稿しました。' });
-    } else if (action.kind === 'delete') {
+    if (!token || !user) throw new Error('Authentication required');
+    if (action.kind === 'delete') {
       await api.deletePost(action.id, token);
       remove(action.id);
       setNotice({ text: '投稿を削除しました。' });
-    } else {
-      await api.reportPost(action.id, body, token);
-      setNotice({ text: '報告を送りました。' });
+      return;
     }
+    const created = await recovery.send(user.id, token, {
+      action,
+      body,
+      idempotencyKey,
+    });
+    if (created) prepend(created);
+    setNotice({ text: created ? '投稿しました。' : '報告を送りました。' });
   }
 
   const timeline = spotId === undefined;
@@ -138,7 +140,7 @@ function Posts({
       disabled={status === 'loading'}
       icon={<Pencil color={colors.onPrimary} size={17} />}
       label="投稿する"
-      onPress={() => open({ kind: 'compose' })}
+      onPress={() => open({ kind: 'compose', spotId, spotName })}
     />
   );
   const empty = page.problem ? null : page.phase === 'initial' ||
@@ -167,12 +169,16 @@ function Posts({
     page.phase === 'more' ? (
       <State loading title="続きを読み込んでいます" />
     ) : null;
-  const editor = dialog ? (
+  const action = draft?.action ?? dialog;
+  const editor = action ? (
     <PostDialog
-      action={dialog}
-      onClose={() => setDialog(null)}
-      onSubmit={(body, idempotencyKey) => submit(dialog, body, idempotencyKey)}
-      spotName={spotName}
+      action={action}
+      draft={draft}
+      onClose={() => {
+        if (draft) recovery.discard();
+        setDialog(null);
+      }}
+      onSubmit={(body, idempotencyKey) => submit(action, body, idempotencyKey)}
     />
   ) : null;
 
