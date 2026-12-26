@@ -16,13 +16,14 @@ import {
   useTheme,
 } from '../../ui';
 import { SpotCard } from '../discover/SpotCard';
+import { nextSpotCursor, type SpotCursor } from '../discover/spotPage';
 
 const edges = ['top', 'left', 'right'] as const;
 const pageSize = 20;
 
 type LoadAction = 'initial' | 'refresh' | 'more';
 
-type Results = { token: string; spots: Spot[]; nextOffset: number | null };
+type Results = { token: string; spots: Spot[]; nextCursor: SpotCursor | null };
 
 type SavedScreenProps = {
   onOpenSpot: (id: number) => void;
@@ -46,7 +47,7 @@ export function SavedScreen({
   const spots = current?.spots ?? [];
 
   const load = useCallback(
-    async (action: LoadAction, offset = 0) => {
+    async (action: LoadAction, cursor: SpotCursor | null = null) => {
       if (!token || mutation.current || (request.current && action === 'more'))
         return;
       request.current?.abort();
@@ -57,7 +58,7 @@ export function SavedScreen({
       setRemoveError(null);
       try {
         const page = await api.listSpots(
-          { saved: true, limit: pageSize, offset },
+          { saved: true, limit: pageSize, ...cursor },
           token,
           controller.signal,
         );
@@ -71,8 +72,7 @@ export function SavedScreen({
             return {
               token,
               spots: [...earlier, ...page.filter((spot) => !ids.has(spot.id))],
-              nextOffset:
-                page.length === pageSize ? offset + page.length : null,
+              nextCursor: nextSpotCursor(page, pageSize),
             };
           });
         }
@@ -114,8 +114,6 @@ export function SavedScreen({
           ? {
               ...previous,
               spots: previous.spots.filter((spot) => spot.id !== id),
-              nextOffset:
-                previous.nextOffset === null ? null : previous.nextOffset - 1,
             }
           : previous,
       );
@@ -129,7 +127,7 @@ export function SavedScreen({
 
   const refresh = () => void load('refresh');
   const loadMore = () => {
-    if (current?.nextOffset != null) void load('more', current.nextOffset);
+    if (current?.nextCursor != null) void load('more', current.nextCursor);
   };
   const busy = loading !== null || removing !== null;
 
@@ -197,7 +195,7 @@ export function SavedScreen({
               </ThemedText>
             </Card>
           ) : null}
-          {!loadError && spots.length === 0 && current?.nextOffset == null ? (
+          {!loadError && spots.length === 0 && current?.nextCursor == null ? (
             <State
               message="スポットを開いて「保存する」を押してください。"
               title="まだ保存していません"
@@ -212,7 +210,7 @@ export function SavedScreen({
               spot={spot}
             />
           ))}
-          {current?.nextOffset != null ? (
+          {current?.nextCursor != null ? (
             <Button
               disabled={busy && loading !== 'more'}
               label="もっと見る"

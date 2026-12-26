@@ -138,14 +138,14 @@ describe('useSpotSearch', () => {
     );
   });
 
-  it('keeps the loaded page after a failed request and retries the same offset', async () => {
+  it('keeps the loaded page after a failed request and retries the same cursor', async () => {
     const listSpots = vi
       .spyOn(api, 'listSpots')
       .mockResolvedValueOnce(
-        Array.from({ length: 16 }, (_, id) => spot(id + 1)),
+        Array.from({ length: 16 }, (_, id) => spot(17 - id)),
       )
       .mockRejectedValueOnce(new Error('Search temporarily unavailable'))
-      .mockResolvedValueOnce([spot(17)]);
+      .mockResolvedValueOnce([spot(1)]);
 
     await render('');
     await click('Load more');
@@ -153,9 +153,17 @@ describe('useSpotSearch', () => {
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
     await click('Load more');
 
-    expect(
-      listSpots.mock.calls.slice(1).map(([query]) => query?.offset),
-    ).toEqual([16, 16]);
+    const nextPage = {
+      q: '',
+      category: undefined,
+      limit: 16,
+      before_id: 2,
+      before_created_at: '2026-01-01T00:00:00Z',
+    };
+    expect(listSpots.mock.calls.slice(1).map(([query]) => query)).toEqual([
+      nextPage,
+      nextPage,
+    ]);
     expect(container.querySelectorAll('li')).toHaveLength(17);
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
