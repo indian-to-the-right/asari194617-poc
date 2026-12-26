@@ -171,6 +171,7 @@ function MapContent({ spotId, onBack, onOpenSpot, onRequireAccount }: Props) {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
+                  aria-pressed={Platform.OS === 'web' ? selected : undefined}
                   onFocus={() => setFocusedRowId(item.id)}
                   onBlur={() => setFocusedRowId(undefined)}
                   onPress={() => setSelectedId(item.id)}
