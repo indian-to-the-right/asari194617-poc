@@ -1,8 +1,9 @@
 import { Flag, Heart, MapPin, Trash2 } from 'lucide-react-native';
-import { StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { Post } from '@/api';
-import { Card, Chip, IconButton, Row, ThemedText, useTheme } from '@/ui';
+import { Card, IconButton, Row, ThemedText, useTheme } from '@/ui';
 
 import type { PostAction } from './PostDialog';
 
@@ -13,7 +14,18 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', {
 
 const styles = StyleSheet.create({
   actions: { justifyContent: 'space-between' },
+  postHeader: { flexWrap: 'wrap', justifyContent: 'space-between' },
+  author: { flexBasis: 136, flexGrow: 1, flexShrink: 1, minWidth: 0 },
   identity: { flex: 1 },
+  spotLink: {
+    alignItems: 'center',
+    borderWidth: 1,
+    flexDirection: 'row',
+    marginLeft: 'auto',
+    maxWidth: '100%',
+    minHeight: 44,
+  },
+  spotName: { flexShrink: 1 },
   badge: {
     minWidth: 38,
     minHeight: 38,
@@ -45,6 +57,7 @@ export function PostCard({
   onAction: (action: PostAction) => void;
 }) {
   const { colors, radius, spacing } = useTheme();
+  const [spotFocused, setSpotFocused] = useState(false);
   const spot = post.spot;
   const initial = Array.from(post.author.display_name)[0];
   const heartColor = post.liked ? colors.danger : colors.mutedText;
@@ -57,41 +70,63 @@ export function PostCard({
         timeline && styles.timelineCard,
       ]}
     >
-      <Row>
-        <View
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={[
-            styles.badge,
-            {
-              backgroundColor: colors.primarySubtle,
-              borderRadius: radius.pill,
-            },
-          ]}
-        >
-          <ThemedText tone="primary" variant="subheading">
-            {initial}
-          </ThemedText>
-        </View>
-        <View style={styles.identity}>
-          <ThemedText variant="subheading">
-            {post.author.display_name}
-          </ThemedText>
-          {Number.isNaN(date.getTime()) ? null : (
-            <ThemedText tone="muted" variant="caption">
-              {dateTime.format(date)}
+      <Row style={styles.postHeader}>
+        <Row style={styles.author}>
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[
+              styles.badge,
+              {
+                backgroundColor: colors.primarySubtle,
+                borderRadius: radius.pill,
+              },
+            ]}
+          >
+            <ThemedText tone="primary" variant="subheading">
+              {initial}
             </ThemedText>
-          )}
-        </View>
+          </View>
+          <View style={styles.identity}>
+            <ThemedText variant="subheading">
+              {post.author.display_name}
+            </ThemedText>
+            {Number.isNaN(date.getTime()) ? null : (
+              <ThemedText tone="muted" variant="caption">
+                {dateTime.format(date)}
+              </ThemedText>
+            )}
+          </View>
+        </Row>
+        {spot && onOpenSpot ? (
+          <Pressable
+            accessibilityLabel={spot.name}
+            accessibilityRole="link"
+            onBlur={() => setSpotFocused(false)}
+            onFocus={() => setSpotFocused(true)}
+            onPress={() => onOpenSpot(spot.id)}
+            style={({ pressed }) => [
+              styles.spotLink,
+              {
+                backgroundColor: pressed
+                  ? colors.primarySubtle
+                  : colors.surfaceSubtle,
+                borderColor: spotFocused ? colors.primary : 'transparent',
+                borderRadius: radius.pill,
+                gap: spacing.xs,
+                paddingHorizontal: spacing.md,
+                paddingVertical: spacing.xs,
+              },
+            ]}
+          >
+            <MapPin aria-hidden color={colors.primary} size={15} />
+            <ThemedText style={styles.spotName} variant="caption">
+              {spot.name}
+            </ThemedText>
+          </Pressable>
+        ) : null}
       </Row>
       <ThemedText selectable>{post.body}</ThemedText>
-      {spot && onOpenSpot ? (
-        <Chip
-          label={spot.name + 'を開く'}
-          onPress={() => onOpenSpot(spot.id)}
-          icon={<MapPin color={colors.primary} size={15} />}
-        />
-      ) : null}
       <Row style={styles.actions}>
         <IconButton
           disabled={working}

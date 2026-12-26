@@ -16,12 +16,13 @@ from fastapi import (
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import and_, delete, func, literal, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, contains_eager, joinedload
 
 from .auth import UserPublic, current_user, optional_user
 from .db import Database, ReactionDatabase, commit_reaction, insert_if_absent
 from .metrics import count_after_commit
 from .models import Post, PostLike, PostReport, Spot, User
+from .nearby import Nearby, NearbyArea
 
 router = APIRouter(tags=["social"])
 SignedInUser = Annotated[User, Depends(current_user)]
@@ -82,7 +83,7 @@ def _locked_post(db: Session, post_id: int) -> Post:
     return post
 
 
-def _posts_for_viewer(viewer_id: int | None):
+def _posts_for_viewer(viewer_id: int | None, near: NearbyArea | None = None):
     like_count = (
         select(func.count()).where(PostLike.post_id == Post.id).correlate(Post).scalar_subquery()
     )
@@ -94,7 +95,12 @@ def _posts_for_viewer(viewer_id: int | None):
         if viewer_id is not None
         else literal(False)
     )
-    return select(Post, like_count, liked).options(joinedload(Post.user), joinedload(Post.spot))
+    statement = select(Post, like_count, liked).options(joinedload(Post.user))
+    if near:
+        return (
+            statement.join(Post.spot).options(contains_eager(Post.spot)).where(near.contains_spot())
+        )
+    return statement.options(joinedload(Post.spot))
 
 
 def _post_boundary(
@@ -116,6 +122,7 @@ def _post_boundary(
 def list_posts(
     db: Database,
     viewer: Viewer,
+    near: Nearby,
     spot_id: QueryId = None,
     located: bool = False,
     limit: Annotated[int, Query(ge=1, le=100)] = 40,
@@ -126,7 +133,7 @@ def list_posts(
     after_created_at: AwareDatetime | None = None,
 ) -> list[PostPublic]:
     statement = (
-        _posts_for_viewer(viewer.id if viewer else None)
+        _posts_for_viewer(viewer.id if viewer else None, near)
         .order_by(Post.created_at.desc(), Post.id.desc())
         .limit(limit)
         .offset(offset)

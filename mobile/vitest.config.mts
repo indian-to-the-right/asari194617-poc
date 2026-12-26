@@ -18,6 +18,8 @@ export default defineConfig({
         'src/features/discover/spotPage.ts',
         'src/features/discover/useSpotSearch.ts',
         'src/features/home/emailToken.ts',
+        'src/features/location/model.ts',
+        'src/features/location/nearby.ts',
         'src/features/map/postGroups.ts',
         'src/features/onboarding/model.ts',
         'src/features/routes/model.ts',

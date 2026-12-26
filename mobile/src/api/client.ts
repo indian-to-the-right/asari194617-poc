@@ -187,9 +187,6 @@ export function createApi({
     logout(token: string) {
       return request<void>('/auth/logout', { method: 'POST', token });
     },
-    logoutOthers(token: string) {
-      return request<void>('/auth/logout-others', { method: 'POST', token });
-    },
     getMe(token: string, signal?: AbortSignal) {
       return request<AccountPublic>('/me', { token, signal });
     },

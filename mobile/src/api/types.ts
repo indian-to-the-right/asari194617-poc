@@ -90,7 +90,13 @@ interface Page {
   offset?: number;
 }
 
-export interface SpotFilters extends Page {
+interface NearbyFilters {
+  near_latitude?: number;
+  near_longitude?: number;
+  radius_km?: number;
+}
+
+export interface SpotFilters extends Page, NearbyFilters {
   before_created_at?: string;
   before_id?: number;
   q?: string;
@@ -112,7 +118,7 @@ export interface Post {
   liked: boolean;
 }
 
-export interface PostFilters extends Page {
+export interface PostFilters extends Page, NearbyFilters {
   spot_id?: number;
   located?: boolean;
   before_id?: number;

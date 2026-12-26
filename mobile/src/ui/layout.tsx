@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 
+import { useScrollRefresh } from './refresh';
 import { ThemedText } from './typography';
 import { useTheme } from './useTheme';
 
@@ -28,6 +29,8 @@ type ScreenProps = {
   edges?: readonly Edge[];
   contentInsetAdjustmentBehavior?: ScrollViewProps['contentInsetAdjustmentBehavior'];
   refreshControl?: ScrollViewProps['refreshControl'];
+  onRefresh?: () => void;
+  refreshing?: boolean;
 };
 
 export function Screen({
@@ -38,8 +41,11 @@ export function Screen({
   edges,
   contentInsetAdjustmentBehavior,
   refreshControl,
+  onRefresh,
+  refreshing,
 }: ScreenProps) {
   const { colors, spacing } = useTheme();
+  const scrollRefresh = useScrollRefresh(onRefresh, refreshing);
   const content = [
     styles.content,
     { padding: spacing.lg, gap: spacing.lg },
@@ -54,12 +60,13 @@ export function Screen({
     >
       {scroll ? (
         <ScrollView
+          {...scrollRefresh}
           contentContainerStyle={content}
           contentInsetAdjustmentBehavior={contentInsetAdjustmentBehavior}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          refreshControl={refreshControl}
-          style={styles.screen}
+          refreshControl={refreshControl ?? scrollRefresh.refreshControl}
+          style={[styles.screen, scrollRefresh.style]}
         >
           {children}
         </ScrollView>

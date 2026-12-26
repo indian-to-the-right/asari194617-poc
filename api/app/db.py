@@ -1,4 +1,5 @@
 from collections.abc import Iterator, Mapping
+from math import cos, sin
 from sqlite3 import SQLITE_CONSTRAINT_PRIMARYKEY
 from typing import Annotated
 
@@ -28,10 +29,13 @@ def build_engine(database_url: str) -> Engine:
     )
 
     @event.listens_for(engine, "connect")
-    def enable_foreign_keys(connection, _record):
+    def configure_sqlite(connection, _record):
         cursor = connection.cursor()
         cursor.execute("PRAGMA foreign_keys = ON")
         cursor.close()
+        # SQLite builds may omit SQL math functions. Match MariaDB's nearby predicates.
+        connection.create_function("sin", 1, sin, deterministic=True)
+        connection.create_function("cos", 1, cos, deterministic=True)
 
     return engine
 

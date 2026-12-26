@@ -2,6 +2,8 @@
 
 iOS と Android は `react-native-maps` から Google Maps SDK を使います。Web ではログイン済みの利用者に API が署名付きの Maps Static API URL を発行し、ブラウザーが Google から地図画像を読み込みます。地図の設定がない環境でも、スポット一覧と Google Maps で経路を開く操作を使えます。
 
+地図上の現在地は、利用者が許可した場合に端末で表示します。周辺の投稿とスポットを探すときは、丸めた座標を FastAPI へ渡し、公開スポットの座標と照合します。この検索は Google Places の呼び出しを増やしません。
+
 Google Cloud プロジェクトで Cloud Billing を有効にします。SDK の基本地図を利用する場合も請求先の設定が必要です。iOS、Android、Web には個別の API キーを作り、API とアプリの両方を制限します。 [料金の概要](https://developers.google.com/maps/billing-and-pricing/overview) [API キーを保護する方法](https://developers.google.com/maps/api-security-best-practices)
 
 ## 現在の予算とクォータを確認する

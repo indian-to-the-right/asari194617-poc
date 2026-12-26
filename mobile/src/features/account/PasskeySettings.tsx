@@ -1,21 +1,40 @@
 import { useFocusEffect } from 'expo-router';
 import { KeyRound, Trash2 } from 'lucide-react-native';
-import { useCallback, useRef, useState } from 'react';
+import {
+  type Ref,
+  useCallback,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import { View } from 'react-native';
 
 import { api, ApiError, messageForError, type Passkey } from '../../api';
-import { Button, Card, IconButton, Row, ThemedText, useTheme } from '../../ui';
+import {
+  Button,
+  IconButton,
+  refreshInstruction,
+  Row,
+  ThemedText,
+  useTheme,
+} from '../../ui';
 import { AuthError } from './AuthPage';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { passkeyErrorMessage } from './passkeyErrors';
 import { createPasskey } from './passkeys';
 
+export type PasskeySettingsHandle = { refresh: () => Promise<void> };
+
 export function PasskeySettings({
+  ref,
   token,
   supported,
+  visible,
 }: {
+  ref?: Ref<PasskeySettingsHandle>;
   token: string;
   supported: boolean;
+  visible: boolean;
 }) {
   const { colors, spacing } = useTheme();
   const [keys, setKeys] = useState<Passkey[] | null>(null);
@@ -45,13 +64,17 @@ export function PasskeySettings({
     }
   }, [token]);
 
+  const refresh = useCallback(async () => {
+    if (visible && !currentAction.current) await load();
+  }, [load, visible]);
+  useImperativeHandle(ref, () => ({ refresh }), [refresh]);
   useFocusEffect(
     useCallback(() => {
-      void load();
+      void refresh();
       return () => {
         loadSequence.current += 1;
       };
-    }, [load]),
+    }, [refresh]),
   );
 
   async function addKey() {
@@ -107,7 +130,7 @@ export function PasskeySettings({
   if (!supported && !keys?.length && !loadError) return null;
 
   return (
-    <Card style={{ gap: spacing.md }}>
+    <View style={{ gap: spacing.md }}>
       <ThemedText accessibilityRole="header" variant="subheading">
         パスキーを管理する
       </ThemedText>
@@ -117,15 +140,7 @@ export function PasskeySettings({
         </ThemedText>
       ) : null}
       {loadError ? (
-        <>
-          <AuthError message={loadError} />
-          <Button
-            disabled={action !== null}
-            label="再試行する"
-            onPress={() => void load()}
-            variant="secondary"
-          />
-        </>
+        <AuthError message={`${loadError} ${refreshInstruction()}`} />
       ) : null}
       {keys?.map((key) => (
         <Row
@@ -173,6 +188,6 @@ export function PasskeySettings({
           title="パスキーを削除しますか？"
         />
       ) : null}
-    </Card>
+    </View>
   );
 }

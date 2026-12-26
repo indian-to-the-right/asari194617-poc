@@ -1,15 +1,17 @@
+import { useIsFocused } from 'expo-router/react-navigation';
 import { Route } from 'lucide-react-native';
 import { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FeedScreen } from '@/features/feed';
 import { PostMapPane } from '@/features/map';
+import { GuideAnchor } from '@/features/onboarding';
 import { IconButton, ScreenHeader, SectionTabs, useTheme } from '@/ui';
 
 const tabs = [
-  { value: 'timeline', label: '投稿を読む' },
-  { value: 'map', label: '地図で見る' },
+  { value: 'timeline', label: '投稿' },
+  { value: 'map', label: '地図' },
 ] as const;
 
 type ViewMode = (typeof tabs)[number]['value'];
@@ -18,12 +20,15 @@ export function HomeScreen({
   onOpenSpot,
   onRequireAccount,
   onOpenRoutes,
+  onExpandPostMap,
 }: {
   onOpenSpot: (id: number) => void;
   onRequireAccount: () => void;
   onOpenRoutes: () => void;
+  onExpandPostMap: (spotId?: number) => void;
 }) {
   const { colors, spacing } = useTheme();
+  const focused = useIsFocused();
   const [mode, setMode] = useState<ViewMode>('timeline');
   const [mapOpened, setMapOpened] = useState(false);
 
@@ -53,23 +58,37 @@ export function HomeScreen({
             />
           }
         />
-        <SectionTabs tabs={tabs} selected={mode} onSelect={select} />
+        <SectionTabs
+          tabs={tabs}
+          selected={mode}
+          onSelect={select}
+          wrapTab={(value, tab) =>
+            value === 'map' ? (
+              <GuideAnchor target="home-map-switch" style={styles.flex}>
+                {tab}
+              </GuideAnchor>
+            ) : (
+              tab
+            )
+          }
+        />
       </View>
       <View style={[styles.flex, mode !== 'timeline' && styles.hidden]}>
         <FeedScreen
+          active={focused && mode === 'timeline'}
           embedded
           onOpenSpot={onOpenSpot}
           onRequireAccount={onRequireAccount}
         />
       </View>
       {mapOpened ? (
-        <ScrollView
-          style={[styles.flex, mode !== 'map' && styles.hidden]}
-          contentInsetAdjustmentBehavior="always"
-          contentContainerStyle={[styles.map, { padding: spacing.lg }]}
-        >
-          <PostMapPane onOpenSpot={onOpenSpot} />
-        </ScrollView>
+        <View style={[styles.flex, mode !== 'map' && styles.hidden]}>
+          <PostMapPane
+            active={focused && mode === 'map'}
+            onExpand={onExpandPostMap}
+            onOpenSpot={onOpenSpot}
+          />
+        </View>
       ) : null}
     </SafeAreaView>
   );
@@ -79,5 +98,4 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   hidden: { display: 'none' },
   top: { width: '100%', maxWidth: 720, alignSelf: 'center' },
-  map: { width: '100%', maxWidth: 720, alignSelf: 'center' },
 });

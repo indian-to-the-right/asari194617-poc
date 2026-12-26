@@ -26,6 +26,7 @@ def test_ios_requirements_are_supported_without_disclosing_configuration() -> No
         "capabilities": [
             "spots-v1",
             "posts-v1",
+            "nearby-v1",
             "email-sign-in-v1",
             "open-registration-v1",
             "passkeys-v1",
@@ -43,4 +44,6 @@ def test_disabled_auth_features_are_not_advertised() -> None:
         passkey_allowed_origins=[],
     )
     with TestClient(create_app(settings)) as client:
-        assert client.get("/v1/capabilities").json() == {"capabilities": ["spots-v1", "posts-v1"]}
+        assert client.get("/v1/capabilities").json() == {
+            "capabilities": ["spots-v1", "posts-v1", "nearby-v1"]
+        }

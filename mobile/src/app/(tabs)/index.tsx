@@ -33,6 +33,16 @@ export default function HomeRoute() {
       }
       onRequireAccount={() => router.navigate('/account')}
       onOpenRoutes={() => router.push('/routes')}
+      onExpandPostMap={(spotId) =>
+        router.push({
+          pathname: '/map',
+          params: {
+            mode: 'posts',
+            fullScreen: '1',
+            ...(spotId === undefined ? {} : { spotId: String(spotId) }),
+          },
+        })
+      }
     />
   );
 }

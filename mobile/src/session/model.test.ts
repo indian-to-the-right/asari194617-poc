@@ -39,7 +39,6 @@ function fixture(savedToken: string | null = null) {
     ),
     register: vi.fn(async (_input: Registration) => session),
     logout: vi.fn(async (_token: string) => {}),
-    logoutOthers: vi.fn(async (_token: string) => {}),
     deleteMe: vi.fn(async (_token: string) => {}),
   };
 
@@ -329,7 +328,7 @@ describe('session lifecycle', () => {
     expect(model.getSnapshot().logout?.status).toBe('confirmed');
   });
 
-  it('reports failed revocation and recovers using only the new session', async () => {
+  it('keeps a failed logout notice after signing back into the same account', async () => {
     const { client, model, storage } = fixture('stored-token');
     await model.retry();
     client.logout.mockRejectedValueOnce(new ApiError('network'));
@@ -343,32 +342,10 @@ describe('session lifecycle', () => {
       logout: { status: 'unconfirmed' },
     });
     expect(storage.writeToken).not.toHaveBeenCalled();
-    await expect(model.signOutOthers()).rejects.toMatchObject({ status: 401 });
-    expect(client.logoutOthers).not.toHaveBeenCalled();
-
     await model.verifyEmail('new-link');
     expect(model.getSnapshot().logout?.status).toBe('unconfirmed');
-    client.logoutOthers.mockRejectedValueOnce(new ApiError('timeout'));
-    await expect(model.signOutOthers()).rejects.toMatchObject({
-      kind: 'timeout',
-    });
-    expect(model.getSnapshot().logout?.status).toBe('unconfirmed');
-    await model.signOutOthers();
-    expect(client.logoutOthers.mock.calls).toEqual([
-      ['fresh-token'],
-      ['fresh-token'],
-    ]);
+    expect(client.logout).toHaveBeenCalledExactlyOnceWith('stored-token');
     expect(await storage.readToken()).toBe('fresh-token');
-    expect(model.getSnapshot().logout?.status).toBe('othersConfirmed');
-  });
-
-  it('clears an expired current session during recovery', async () => {
-    const { client, model, storage } = fixture('expired-token');
-    await model.retry();
-    client.logoutOthers.mockRejectedValueOnce(new ApiError('http', 401));
-    await expect(model.signOutOthers()).rejects.toMatchObject({ status: 401 });
-    expect(await storage.readToken()).toBeNull();
-    expect(model.getSnapshot().user).toBeNull();
   });
 
   it('ignores old logout responses after switching accounts', async () => {
@@ -388,17 +365,17 @@ describe('session lifecycle', () => {
     expect(model.getSnapshot().user?.id).toBe(2);
   });
 
-  it('does not override a completed recovery with a late logout failure', async () => {
+  it('does not override a newer logout with a late logout failure', async () => {
     const { client, model } = fixture('stored-token');
     const deferred = Promise.withResolvers<void>();
     await model.retry();
     client.logout.mockReturnValueOnce(deferred.promise);
     await model.signOut();
     await model.verifyEmail('new-link');
-    await model.signOutOthers();
+    await model.signOut();
     deferred.reject(new ApiError('network'));
     await expect(deferred.promise).rejects.toMatchObject({ kind: 'network' });
-    expect(model.getSnapshot().logout?.status).toBe('othersConfirmed');
+    expect(model.getSnapshot().logout?.status).toBe('confirmed');
   });
 
   it('does not revoke anything when there is no token to sign out', async () => {

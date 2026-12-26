@@ -17,11 +17,13 @@ import {
   Card,
   Chip,
   IconButton,
+  refreshInstruction,
   Row,
   Screen,
   ScreenHeader,
   State,
   ThemedText,
+  useScrollRefresh,
   useTheme,
 } from '@/ui';
 
@@ -38,7 +40,8 @@ type DetailProps = {
 
 type SpotRequest = { id: number; token: string | null; attempt: number };
 type SpotResult = { request: SpotRequest } & (
-  { status: 'ready'; spot: Spot } | { status: 'error'; message: string }
+  | { status: 'ready'; spot: Spot }
+  | { status: 'error'; message: string; spot?: Spot }
 );
 
 const styles = StyleSheet.create({
@@ -56,12 +59,17 @@ function DetailFrame({
   action,
   children,
   onBack,
+  onRefresh,
+  refreshing,
 }: {
   action?: ReactNode;
   children: ReactNode;
   onBack: () => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }) {
   const { colors, spacing } = useTheme();
+  const scrollRefresh = useScrollRefresh(onRefresh, refreshing);
 
   return (
     <Screen contentStyle={styles.frame} scroll={false}>
@@ -84,6 +92,7 @@ function DetailFrame({
         {action}
       </Row>
       <ScrollView
+        {...scrollRefresh}
         contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
@@ -100,7 +109,18 @@ function SpotDetailContent({
   onBack,
   onOpenMap,
   onRequireAccount,
-}: Omit<DetailProps, 'id'> & { spot: Spot; token: string | null }) {
+  onRefresh,
+  refreshing,
+  refreshRevision,
+  refreshIssue,
+}: Omit<DetailProps, 'id'> & {
+  spot: Spot;
+  token: string | null;
+  onRefresh: () => void;
+  refreshing: boolean;
+  refreshRevision: number;
+  refreshIssue?: string;
+}) {
   const { colors, spacing } = useTheme();
   const { changes, toggle } = useFavorites();
   const {
@@ -152,7 +172,12 @@ function SpotDetailContent({
         />
       }
       onBack={onBack}
+      onRefresh={onRefresh}
+      refreshing={refreshing}
     >
+      {refreshIssue ? (
+        <State title="スポットを更新できませんでした" message={refreshIssue} />
+      ) : null}
       {favoriteError ? (
         <ThemedText
           accessibilityLiveRegion="polite"
@@ -177,7 +202,7 @@ function SpotDetailContent({
       <Row style={styles.wrap}>
         <Button
           icon={<Map color={colors.onPrimary} size={18} />}
-          label="地図で見る"
+          label="地図"
           onPress={() => onOpenMap(spot.id)}
           style={styles.action}
         />
@@ -217,6 +242,7 @@ function SpotDetailContent({
       </Card>
       <SpotPosts
         onRequireAccount={onRequireAccount}
+        refreshRevision={refreshRevision}
         spotId={spot.id}
         spotName={spot.name}
       />
@@ -230,6 +256,15 @@ export function SpotDetailScreen({ id, ...props }: DetailProps) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<SpotResult>();
   const request = useMemo(() => ({ id, token, attempt }), [id, token, attempt]);
+  const visible =
+    result?.request.id === id && result.request.token === token
+      ? result
+      : undefined;
+  const refreshing = Boolean(visible && visible.request !== request);
+
+  function refresh() {
+    setAttempt((previous) => previous + 1);
+  }
 
   useEffect(() => {
     if (status !== 'ready') return;
@@ -245,18 +280,23 @@ export function SpotDetailScreen({ id, ...props }: DetailProps) {
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
-          setResult({
+          setResult((previous) => ({
             request,
             message: messageForError(error, 'もう一度お試しください。'),
+            spot:
+              previous?.request.id === request.id &&
+              previous.request.token === request.token
+                ? previous.spot
+                : undefined,
             status: 'error',
-          });
+          }));
         }
       });
 
     return () => controller.abort();
   }, [request, status, beginRead]);
 
-  if (status !== 'ready' || result?.request !== request) {
+  if (status !== 'ready' || !visible) {
     return (
       <DetailFrame onBack={props.onBack}>
         <State loading title="スポットを読み込んでいます" />
@@ -264,18 +304,32 @@ export function SpotDetailScreen({ id, ...props }: DetailProps) {
     );
   }
 
-  if (result.status === 'error') {
+  const refreshIssue =
+    visible.status === 'error'
+      ? `${visible.message}\n${refreshInstruction()}`
+      : undefined;
+
+  if (!visible.spot) {
     return (
-      <DetailFrame onBack={props.onBack}>
-        <State
-          actionLabel="読み込み直す"
-          message={result.message}
-          onAction={() => setAttempt((previous) => previous + 1)}
-          title="スポットを読み込めませんでした"
-        />
+      <DetailFrame
+        onBack={props.onBack}
+        onRefresh={refresh}
+        refreshing={refreshing}
+      >
+        <State message={refreshIssue} title="スポットを読み込めませんでした" />
       </DetailFrame>
     );
   }
 
-  return <SpotDetailContent {...props} spot={result.spot} token={token} />;
+  return (
+    <SpotDetailContent
+      {...props}
+      onRefresh={refresh}
+      refreshing={refreshing}
+      refreshIssue={refreshIssue}
+      refreshRevision={attempt}
+      spot={visible.spot}
+      token={token}
+    />
+  );
 }

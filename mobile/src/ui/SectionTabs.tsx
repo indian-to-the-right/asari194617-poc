@@ -1,3 +1,4 @@
+import { Fragment, type ReactElement } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from './typography';
@@ -9,10 +10,12 @@ export function SectionTabs<Value extends string>({
   selected,
   tabs,
   onSelect,
+  wrapTab,
 }: {
   selected: Value;
   tabs: readonly Tab<Value>[];
   onSelect: (value: Value) => void;
+  wrapTab?: (value: Value, tab: ReactElement) => ReactElement;
 }) {
   const { colors } = useTheme();
   return (
@@ -22,9 +25,8 @@ export function SectionTabs<Value extends string>({
     >
       {tabs.map(({ value, label }) => {
         const active = value === selected;
-        return (
+        const tab = (
           <Pressable
-            key={value}
             accessibilityRole="tab"
             aria-selected={active}
             onPress={() => onSelect(value)}
@@ -38,6 +40,7 @@ export function SectionTabs<Value extends string>({
             </ThemedText>
           </Pressable>
         );
+        return <Fragment key={value}>{wrapTab?.(value, tab) ?? tab}</Fragment>;
       })}
     </View>
   );

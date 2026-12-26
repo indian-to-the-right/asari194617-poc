@@ -14,6 +14,9 @@ const session = vi.hoisted(() => ({ status: 'ready', token: 'session' }));
 vi.mock('@/session', () => ({
   useSession: () => session,
 }));
+vi.mock('@/features/onboarding', () => ({
+  GuideAnchor: ({ children }: PropsWithChildren) => children,
+}));
 const focus = vi.hoisted(() => ({ search: true }));
 vi.mock('expo-router', async () => {
   const { useEffect } = await import('react');
@@ -26,15 +29,25 @@ vi.mock('expo-router', async () => {
 });
 vi.mock('react-native', () => ({
   Keyboard: { dismiss: vi.fn() },
+  Platform: { OS: 'ios' },
   useColorScheme: () => 'light',
   View: ({ children }: PropsWithChildren) => children,
   ScrollView: ({
     children,
     contentInsetAdjustmentBehavior,
-  }: PropsWithChildren<{ contentInsetAdjustmentBehavior?: string }>) => (
-    <div data-inset-behavior={contentInsetAdjustmentBehavior}>{children}</div>
+    refreshControl,
+  }: PropsWithChildren<{
+    contentInsetAdjustmentBehavior?: string;
+    refreshControl?: React.ReactNode;
+  }>) => (
+    <div data-inset-behavior={contentInsetAdjustmentBehavior}>
+      {refreshControl}
+      {children}
+    </div>
   ),
-  RefreshControl: () => null,
+  RefreshControl: ({ onRefresh }: { onRefresh: () => void }) => (
+    <div data-native-refresh onTouchEnd={onRefresh} />
+  ),
   StyleSheet: { create: (styles: object) => styles },
 }));
 vi.mock('react-native-safe-area-context', () => ({
@@ -51,16 +64,20 @@ vi.mock('lucide-react-native', () => ({
 }));
 vi.mock('@/ui', async () => {
   const { Screen } = await import('../../ui/layout');
+  const { refreshInstruction, useScrollRefresh } =
+    await import('../../ui/refresh');
   const content = ({ children }: PropsWithChildren) => children;
   return {
     Screen,
+    refreshInstruction,
+    useScrollRefresh,
     Row: content,
     ThemedText: content,
     Card: content,
     Button: ({ label, onPress }: { label: string; onPress: () => void }) => (
       <button onClick={onPress}>{label}</button>
     ),
-    State: () => null,
+    State: ({ title }: { title: string }) => <p>{title}</p>,
     Chip: () => null,
     ScreenHeader: () => null,
     IconButton: ({
@@ -79,7 +96,11 @@ vi.mock('@/ui', async () => {
     useTheme: () => ({ colors: {}, spacing: {} }),
   };
 });
-vi.mock('../feed', () => ({ SpotPosts: () => null }));
+vi.mock('../feed', () => ({
+  SpotPosts: ({ refreshRevision }: { refreshRevision: number }) => (
+    <span data-post-revision={refreshRevision} />
+  ),
+}));
 vi.mock('../photos/PlacePhoto', () => ({ PlacePhoto: () => null }));
 vi.mock('../discover/SpotSearch', () => ({ SpotSearch: () => null }));
 vi.mock('../discover/SpotCard', () => ({
@@ -166,12 +187,14 @@ describe.each([false, true])(
               )}
             </div>
             {view === 'detail' && (
-              <SpotDetailScreen
-                id={id}
-                onBack={vi.fn()}
-                onOpenMap={vi.fn()}
-                onRequireAccount={vi.fn()}
-              />
+              <div data-detail>
+                <SpotDetailScreen
+                  id={id}
+                  onBack={vi.fn()}
+                  onOpenMap={vi.fn()}
+                  onRequireAccount={vi.fn()}
+                />
+              </div>
             )}
           </FavoriteProvider>,
         ),
@@ -185,6 +208,44 @@ describe.each([false, true])(
       if (!result) throw new Error('Missing button: ' + label);
       return result;
     }
+
+    it('recovers a detail read through a pull and keeps the existing detail during the next refresh', async () => {
+      const nextRead = Promise.withResolvers<Spot>();
+      vi.mocked(api.getSpot)
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ ...spot, description: 'Fresh detail' })
+        .mockReturnValueOnce(nextRead.promise);
+      await render('detail');
+      const detail = container.querySelector('[data-detail]')!;
+      const pull = () =>
+        detail
+          .querySelector('[data-native-refresh]')!
+          .dispatchEvent(new Event('touchend', { bubbles: true }));
+      expect(detail.textContent).toContain('スポットを読み込めませんでした');
+      expect(
+        Array.from(
+          detail.querySelectorAll('button'),
+          (node) => node.textContent,
+        ),
+      ).toEqual(['戻る']);
+
+      await act(() => {
+        pull();
+      });
+      expect(detail.textContent).toContain('Fresh detail');
+      expect(detail.querySelector('[data-post-revision="1"]')).not.toBeNull();
+
+      await act(() => {
+        pull();
+      });
+      expect(detail.textContent).toContain('Fresh detail');
+      expect(detail.querySelector('[data-post-revision="2"]')).not.toBeNull();
+
+      await act(() =>
+        nextRead.resolve({ ...spot, description: 'Updated detail' }),
+      );
+      expect(detail.textContent).toContain('Updated detail');
+    });
 
     it('preserves loaded rows and the cursor across a detail round trip', async () => {
       const size = saved ? 20 : 16;

@@ -1,4 +1,5 @@
 import { Tabs } from 'expo-router';
+import { PlatformPressable } from 'expo-router/react-navigation';
 import {
   Bookmark,
   MessageSquare,
@@ -6,57 +7,50 @@ import {
   UserCircle,
 } from 'lucide-react-native';
 
+import { GuideAnchor, InterfaceGuide, guideTabs } from '@/features/onboarding';
 import { useTheme } from '@/ui';
+
+const tabs = [
+  { name: 'index', icon: MessageSquare, ...guideTabs['/'] },
+  { name: 'discover', icon: Search, ...guideTabs['/discover'] },
+  { name: 'saved', icon: Bookmark, ...guideTabs['/saved'] },
+  { name: 'account', icon: UserCircle, ...guideTabs['/account'] },
+];
 
 export default function TabLayout() {
   const { colors } = useTheme();
 
   return (
-    <Tabs
-      screenOptions={{
-        headerShown: false,
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.mutedText,
-        tabBarStyle: {
-          backgroundColor: colors.surface,
-          borderTopColor: colors.border,
-        },
-      }}
-    >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: '投稿を読む',
-          tabBarIcon: ({ color, size }) => (
-            <MessageSquare color={color} size={size} />
-          ),
+    <InterfaceGuide>
+      <Tabs
+        screenOptions={{
+          headerShown: false,
+          tabBarActiveTintColor: colors.primary,
+          tabBarInactiveTintColor: colors.mutedText,
+          tabBarStyle: {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.border,
+          },
         }}
-      />
-      <Tabs.Screen
-        name="discover"
-        options={{
-          title: '探す',
-          tabBarIcon: ({ color, size }) => <Search color={color} size={size} />,
-        }}
-      />
-      <Tabs.Screen
-        name="saved"
-        options={{
-          title: '保存を見る',
-          tabBarIcon: ({ color, size }) => (
-            <Bookmark color={color} size={size} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="account"
-        options={{
-          title: '管理する',
-          tabBarIcon: ({ color, size }) => (
-            <UserCircle color={color} size={size} />
-          ),
-        }}
-      />
-    </Tabs>
+      >
+        {tabs.map(({ name, label, target, icon: Icon }) => (
+          <Tabs.Screen
+            key={name}
+            name={name}
+            options={{
+              title: label,
+              tabBarIcon: ({ color, size }) => (
+                <Icon color={color} size={size} />
+              ),
+              tabBarButton: (props) => (
+                <GuideAnchor target={target} style={{ flex: 1 }}>
+                  <PlatformPressable {...props} />
+                </GuideAnchor>
+              ),
+            }}
+          />
+        ))}
+      </Tabs>
+    </InterfaceGuide>
   );
 }

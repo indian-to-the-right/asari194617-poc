@@ -86,6 +86,28 @@ describe('the mobile API', () => {
     expect(spotCategoryNames.viewpoint).toBe('景色');
   });
 
+  it('passes nearby coordinates and pagination to the public lists', async () => {
+    const fetcher = mockFetch();
+    fetcher.mockResolvedValueOnce(Response.json([]));
+    fetcher.mockResolvedValueOnce(Response.json([]));
+    const client = createApi({ baseUrl: testOrigin, fetcher });
+    const nearby = {
+      near_latitude: 37.9,
+      near_longitude: 139.02,
+      radius_km: 30,
+    };
+
+    await client.listSpots({ ...nearby, limit: 3 });
+    await client.listPosts({ ...nearby, before_id: 10 });
+
+    expect(
+      fetcher.mock.calls.map(([url]) => url.replace(testOrigin, '')),
+    ).toEqual([
+      '/v1/spots?near_latitude=37.9&near_longitude=139.02&radius_km=30&limit=3',
+      '/v1/posts?near_latitude=37.9&near_longitude=139.02&radius_km=30&before_id=10',
+    ]);
+  });
+
   it('requests and verifies email links and keeps registration tickets distinct from sessions', async () => {
     const auth = { token: 'session', user };
     const ticket = { registration_ticket: 'new-rider-ticket' };
@@ -152,12 +174,10 @@ describe('the mobile API', () => {
     fetcher
       .mockResolvedValueOnce(Response.json(user))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     const client = createApi({ baseUrl: testOrigin, fetcher });
 
     await expect(client.getMe('session')).resolves.toEqual(user);
-    await expect(client.logoutOthers('session')).resolves.toBeUndefined();
     await expect(client.logout('session')).resolves.toBeUndefined();
     await expect(client.deleteMe('session')).resolves.toBeUndefined();
 
@@ -169,7 +189,6 @@ describe('the mobile API', () => {
       ]),
     ).toEqual([
       ['/v1/me', 'GET', 'Bearer session'],
-      ['/v1/auth/logout-others', 'POST', 'Bearer session'],
       ['/v1/auth/logout', 'POST', 'Bearer session'],
       ['/v1/me', 'DELETE', 'Bearer session'],
     ]);
