@@ -13,6 +13,7 @@ from .models import Post, SearchTerm, SeedRun, Spot, User, utcnow
 
 SEED_NAME = "niigata-beta-v1"
 SEARCH_SEED_NAME = "niigata-search-v1"
+PLACE_ID_SEED_NAME = "niigata-place-ids-v1"
 
 # Geographic coordinates and facilities follow the sources linked in the runbook.
 SPOTS = (
@@ -25,6 +26,7 @@ SPOTS = (
         "longitude": 138.8249198,
         "parking": "駐車場があります。二輪は現地の案内に従ってください。",
         "illustration": "coast",
+        "google_place_id": "ChIJU8Qpdmbq9F8RduUT9fTyZCU",
     },
     {
         "name": "道の駅 SORAIRO 国上",
@@ -35,6 +37,7 @@ SPOTS = (
         "longitude": 138.825171,
         "parking": "駐車場があります。二輪は現地の案内に従ってください。",
         "illustration": "rest",
+        "google_place_id": "ChIJNwfNRS_l9F8R-nzlFGDD4Ys",
     },
     {
         "name": "ツバメコーヒー",
@@ -45,6 +48,7 @@ SPOTS = (
         "longitude": 138.88737747,
         "parking": None,
         "illustration": "cafe",
+        "google_place_id": "ChIJf_AzjtDl9F8RexL7QPB2n1I",
     },
     {
         "name": "福寿温泉 じょんのび館",
@@ -55,6 +59,7 @@ SPOTS = (
         "longitude": 138.831802,
         "parking": "駐車場があります。二輪は現地の案内に従ってください。",
         "illustration": "onsen",
+        "google_place_id": "ChIJKX2e32_p9F8RGChwSktVoXY",
     },
     {
         "name": "八方台いこいの森",
@@ -65,6 +70,7 @@ SPOTS = (
         "longitude": 138.937669,
         "parking": "駐車場があります。手前に急な坂があります。",
         "illustration": "mountain",
+        "google_place_id": "ChIJ3ZGysM-n9V8RR9Vcgx9ELVQ",
     },
 )
 
@@ -183,11 +189,29 @@ def populate_search_terms(session: Session) -> None:
     )
 
 
+def populate_place_ids(session: Session) -> None:
+    for fixture in SPOTS:
+        fingerprint = {key: value for key, value in fixture.items() if key != "google_place_id"}
+        candidates = session.scalars(
+            select(Spot)
+            .where(Spot.name == fixture["name"], Spot.region == fixture["region"])
+            .with_for_update()
+        )
+        matches = [
+            spot
+            for spot in candidates
+            if all(getattr(spot, field) == value for field, value in fingerprint.items())
+        ]
+        if len(matches) == 1 and matches[0].google_place_id is None:
+            matches[0].google_place_id = fixture["google_place_id"]
+
+
 def seed(session: Session) -> bool:
     """Apply each fixture set once, leaving later changes intact."""
     content_inserted = seed_once(session, SEED_NAME, populate_spots_and_posts)
     search_inserted = seed_once(session, SEARCH_SEED_NAME, populate_search_terms)
-    return content_inserted or search_inserted
+    place_ids_inserted = seed_once(session, PLACE_ID_SEED_NAME, populate_place_ids)
+    return content_inserted or search_inserted or place_ids_inserted
 
 
 def main() -> None:
