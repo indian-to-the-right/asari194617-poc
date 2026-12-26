@@ -43,6 +43,25 @@ afterEach(() => {
 });
 
 describe('the mobile API', () => {
+  it('reports only a direction event without credentials or a referrer', async () => {
+    const fetcher = mockFetch(new Response(null, { status: 204 }));
+    const client = createApi({ baseUrl: testOrigin, fetcher });
+    await client.recordDirection('directions_failure');
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      `${testOrigin}/v1/metrics/directions`,
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ event: 'directions_failure' }),
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+      }),
+    );
+  });
+
   it('uses the configured origin and encodes search parameters without adding a guest token', async () => {
     const fetcher = mockFetch(Response.json([]));
     const client = createApi({ baseUrl: ` ${testOrigin}/// `, fetcher });

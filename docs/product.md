@@ -24,6 +24,7 @@ ExpoアプリがFastAPIにアクセスし、FastAPIがSQLAlchemy経由でMariaDB
 | セッションとアカウントを管理する | `POST /v1/auth/logout`、`POST /v1/auth/logout-others`、`GET /v1/me`、`DELETE /v1/me` |
 | スポットを探す | `GET /v1/spots`、`GET /v1/spots/{id}` |
 | 検索語を確認する | `GET /v1/spots/search-suggestions`、`POST /v1/spots/search-events` |
+| スポット詳細での経路ボタンの利用状況を集計する | `POST /v1/metrics/directions` |
 | 施設の写真を取得する | `GET /v1/spot-photos/{id}` |
 | スポットを保存・解除する | `PUT /v1/spots/{id}/favorite`、`DELETE /v1/spots/{id}/favorite` |
 | 投稿を表示・管理する | `GET /v1/posts`、`POST /v1/posts`、`DELETE /v1/posts/{id}` |
@@ -35,7 +36,7 @@ ExpoアプリがFastAPIにアクセスし、FastAPIがSQLAlchemy経由でMariaDB
 
 ルートと検索履歴は端末に保存します。ルートの出発地と目的地は、Google Mapsで経路を開く際にだけGoogleへ渡します。検索回数は用意済みの候補と一致する語だけを集計します。
 
-保存といいねの追加・解除は、日別の合計のみを集計します。[指標の定義と保持期間](metrics.md)を参照してください。
+保存といいねの追加・解除、スポット詳細の表示と経路ボタンの利用状況は、日別の合計のみを集計します。経路の集計には操作の種類だけを送ります。[指標の定義と保持期間](metrics.md)を参照してください。
 
 ## スポット一覧のページ送り
 
