@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 sandbox=$(mktemp -d)
 trap 'rm -rf -- "$sandbox"' EXIT
 state="$sandbox/state"
-mkdir -p "$state/source.git" "$sandbox/config/api"
+mkdir -p "$state/source.git" "$sandbox/config"
 cp "$root/compose.yml" "$root/compose.production.yml" "$sandbox/config/"
 # shellcheck disable=SC2016
 sed -e 's|^project=.*|project="$sandbox/state"|' \
@@ -29,12 +29,21 @@ curl() {
     */runs\?*) jq -n --arg sha "$target" --arg repo "${repository:?}" \
       '{workflow_runs:[{head_sha:$sha,head_branch:"main",head_repository:{full_name:$repo},
                         event:"push",conclusion:"success",id:1,run_attempt:1}]}' ;;
-    */jobs\?*) jq -n '{jobs:[("api","mobile","mariadb","deploy-ready")|{name:.,conclusion:"success"}]}' ;;
+    */jobs\?*) jq -n '{jobs:[("api","mobile","mariadb","publish-api","deploy-ready")|{name:.,conclusion:"success"}]}' ;;
+    */commits/"$target"/statuses\?*)
+      jq -n --arg run_url "https://github.com/$repository/actions/runs/1/attempts/1" '
+        [{context:"api-image",state:"success",creator:{login:"github-actions[bot]"},
+          target_url:$run_url,
+          description:"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]' ;;
     */healthz) [[ ! -f "$sandbox/unhealthy-$(cat running)" ]] ;;
     *) return 1 ;;
   esac
 }
 docker() {
+  if [[ "$1 $2" == 'image inspect' ]]; then
+    jq -n --arg revision "$target" --arg source "https://github.com/$repository" \
+      '{"org.opencontainers.image.source":$source,"org.opencontainers.image.revision":$revision}'
+  fi
   if [[ "$*" == *' up '*' api' ]]; then
     echo "${API_IMAGE#*:}" > running
     cat running >> switches

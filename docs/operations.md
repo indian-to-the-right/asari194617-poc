@@ -17,12 +17,17 @@ curl -fsS 'http://127.0.0.1:8000/v1/spots?limit=2'
 
 ## 継続的にデプロイする
 
-GitHub Actions がマージ後の `main` で `api`、`mobile`、`mariadb`、`deploy-ready` を実行します。本番ホストの systemd タイマーは GitHub API で、署名が検証済みの最新コミットと同じ SHA のワークフローが成功したことを約 5 分ごとに確認します。そのコミットだけから API イメージをビルドします。リポジトリと CI の結果は公開設定を前提としています。
+GitHub Actions がマージ後の `main` で `api`、`mobile`、`mariadb` を実行します。`publish-api` が同じコミットから本番用の `linux/amd64` イメージを作り、`ghcr.io/indian-to-the-right/yorimichi-ride-api` に登録します。作成したイメージのダイジェストを、その CI 実行と結び付けてコミットに記録します。
 
-本番ホストでは、承認済みのリポジトリを展開したディレクトリから次を実行します。
+本番ホストの systemd タイマーは約5分ごとに、署名が検証済みの最新コミットで `api`、`mobile`、`mariadb`、`publish-api`、`deploy-ready` が成功したことを確認します。本番ホストは、その実行が記録したダイジェストでイメージを取得し、イメージに記録されたソースとコミットを検証して起動します。リポジトリと CI の結果は公開設定を前提としています。
+
+本番ホストでは、承認済みのリポジトリを展開したディレクトリで `sudo -n bash deploy/install.sh` を実行します。
+
+GHCR のパッケージが非公開の場合は、本番ホストでパッケージを読めるアカウントの `read:packages` トークンを登録します。資格情報の保存先はインストーラーが作成した `/var/lib/geek-poc/docker` です。トークンは標準入力から `sudo -n env DOCKER_CONFIG=/var/lib/geek-poc/docker docker login ghcr.io --username <GitHubアカウント> --password-stdin` に渡します。登録後は `/var/lib/geek-poc/docker/config.json` を root の読み書きに限り、トークンの更新時は同じ保存先を使います。
+
+本番ホストで定期デプロイを起動します。
 
 ```sh
-sudo -n bash deploy/install.sh
 sudo -n systemctl enable --now geek-poc-deploy.timer
 sudo -n systemctl start geek-poc-deploy.service
 ```
@@ -31,7 +36,7 @@ sudo -n systemctl start geek-poc-deploy.service
 
 利用者は本番と開発のどちらでも、メールの確認後にアカウントを作れます。旧設定の `REGISTRATION_CODE` と `REQUIRE_REGISTRATION_CODE` は使いません。
 
-自動デプロイはビルド前に、対象コミットの `compose.yml` と `compose.production.yml` が導入済みのファイルと完全に一致するか照合し、Compose で必須設定を検証します。コメントだけの変更も検出します。不一致や構成エラーがあれば、DB と実行中の API に触れずに停止します。ログには対象 SHA と確認先を記録し、設定値や Compose のエラー原文は出しません。
+自動デプロイはイメージの取得前に、対象コミットの `compose.yml` と `compose.production.yml` が導入済みのファイルと完全に一致するか照合し、Compose で必須設定を検証します。コメントだけの変更も検出します。不一致や構成エラーがあれば、DB と実行中の API に触れずに停止します。ログには対象 SHA と確認先を記録し、構成の値はログから除外します。
 
 この検査の初回導入時と、設定の差異で停止したときは以下の手順で更新します。
 
@@ -59,7 +64,9 @@ MariaDB の環境変数は、空のデータディレクトリで初期化する
 ssh mirai-sv-codex
 sudo -n systemctl list-timers geek-poc-deploy.timer
 sudo -n journalctl -u geek-poc-deploy.service -n 60 --no-pager
-sudo -n cat /var/lib/geek-poc/current-commit
+commit=$(sudo -n cat /var/lib/geek-poc/current-commit)
+printf '%s\n' "$commit"
+sudo -n docker image inspect --format '{{json .RepoDigests}}' "geek-poc-api:$commit"
 curl -fsS http://127.0.0.1:18097/healthz
 curl -fsS https://api.geek-poc.asari194617.com/healthz
 ```
@@ -68,7 +75,7 @@ curl -fsS https://api.geek-poc.asari194617.com/healthz
 
 旧版の起動とホストからの `/healthz` がともに成功すると、切り戻し結果は `restored` です。`failed` は旧版も応答を確認できなかった場合、`unavailable` は初回配布で旧版がない場合です。いずれも systemd の journal に `deployment_switch_failed` をエラーとして記録します。サービスの環境変数 `DEPLOY_NOTIFY_COMMAND` に通知コマンドの絶対パスを設定すると、標準入力に `event`、`target_sha`、`previous_sha`、`rollback` を含む JSON を1回渡します。
 
-対象 SHA の記録が残っている間、タイマーは同じ版を配布しません。別の署名・CI 検証済み SHA は自動で配布します。切り替え前の通信やビルドで失敗した場合は、次回も通常どおり再試行します。
+対象 SHA の記録が残っている間、タイマーは同じ版を配布しません。別の署名・CI 検証済み SHA は自動で配布します。イメージを取得できなかった場合は、次のタイマー起動時に再試行します。
 
 1. journal に記録された SHA を変数 `sha` に設定し、`sudo -n cat "/var/lib/geek-poc/failed-deployments/$sha"` の内容を照合します。処理中断時は `pending` のまま残るため、実行中のイメージと内外の `/healthz` を確認し、必要なら旧版を起動します。
 2. 失敗の原因を取り除き、同じ SHA を再試行する場合だけ、下記の変数に対象 SHA を設定して実行します。ロックを取れない場合は進行中の処理が終わるまで待ちます。再試行でも最新の main、署名、CI を確認します。
