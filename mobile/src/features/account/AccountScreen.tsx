@@ -1,4 +1,11 @@
-import { KeyRound, LogOut, Trash2, UserRound } from 'lucide-react-native';
+import {
+  KeyRound,
+  LogOut,
+  Route,
+  ShieldCheck,
+  Trash2,
+  UserRound,
+} from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Keyboard, Linking, Platform, StyleSheet, View } from 'react-native';
 
@@ -9,6 +16,8 @@ import {
   Card,
   Row,
   ScreenHeader,
+  SettingsGroup,
+  SettingsRow,
   State,
   TextField,
   ThemedText,
@@ -32,6 +41,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  hidden: { display: 'none' },
 });
 
 type AccountScreenProps = {
@@ -148,7 +158,7 @@ function EmailForm({
           editable={!disabled && !busy}
           error={fieldError}
           keyboardType="email-address"
-          label="メールアドレスを入力する"
+          label="メールアドレス"
           maxLength={254}
           onChangeText={(value) => {
             setEmail(value);
@@ -240,17 +250,37 @@ function SignIn({
   );
 }
 
+function SavedRoutesRow({ onPress }: { onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <SettingsRow
+      icon={<Route color={colors.primary} size={20} />}
+      label="保存したルート"
+      onPress={onPress}
+    />
+  );
+}
+
 function AccountDetails({
   supported,
   onOpenRoutes,
 }: Pick<AccountScreenProps, 'onOpenRoutes'> & { supported: boolean }) {
   const { user, token, signOut, deleteAccount } = useSession();
   const { colors, spacing } = useTheme();
+  const [security, setSecurity] = useState<'unopened' | 'open' | 'closed'>(
+    'unopened',
+  );
   const [action, setAction] = useState<AccountAction | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
   const deleting = action === 'delete';
+  const securityOpen = security === 'open';
+
+  function toggleSecurity() {
+    if (securityOpen) Keyboard.dismiss();
+    setSecurity((current) => (current === 'open' ? 'closed' : 'open'));
+  }
 
   async function confirm() {
     if (action === null || submitting.current) return;
@@ -304,31 +334,48 @@ function AccountDetails({
           </View>
         </Row>
       </Card>
-      {!user.has_email ? (
-        <EmailForm key={user.id} link />
-      ) : token ? (
-        <PasskeySettings supported={supported} token={token} />
-      ) : null}
-      {onOpenRoutes ? (
-        <Button
-          label="保存したルートを見る"
-          onPress={onOpenRoutes}
-          variant="secondary"
+      <SettingsGroup>
+        {onOpenRoutes ? <SavedRoutesRow onPress={onOpenRoutes} /> : null}
+        <SettingsRow
+          detail={
+            user.has_email ? undefined : 'メールアドレスを登録してください'
+          }
+          expanded={securityOpen}
+          icon={<ShieldCheck color={colors.primary} size={20} />}
+          label="ログインとセキュリティ"
+          onPress={toggleSecurity}
         />
+      </SettingsGroup>
+      <LogoutNotice />
+      {security !== 'unopened' ? (
+        <View
+          accessibilityElementsHidden={!securityOpen}
+          aria-hidden={!securityOpen}
+          importantForAccessibility={
+            securityOpen ? 'auto' : 'no-hide-descendants'
+          }
+          style={[{ gap: spacing.md }, !securityOpen && styles.hidden]}
+        >
+          {!user.has_email ? (
+            <EmailForm link />
+          ) : token ? (
+            <PasskeySettings supported={supported} token={token} />
+          ) : null}
+          <SettingsGroup>
+            <OtherSessions />
+            <SettingsRow
+              icon={<LogOut color={colors.text} size={18} />}
+              label="ログアウトする"
+              onPress={() => setAction('logout')}
+            />
+            <SettingsRow
+              icon={<Trash2 color={colors.danger} size={18} />}
+              label="アカウントを削除する"
+              onPress={() => setAction('delete')}
+            />
+          </SettingsGroup>
+        </View>
       ) : null}
-      <OtherSessions />
-      <Button
-        icon={<LogOut color={colors.text} size={18} />}
-        label="ログアウトする"
-        onPress={() => setAction('logout')}
-        variant="secondary"
-      />
-      <Button
-        icon={<Trash2 color={colors.danger} size={18} />}
-        label="アカウントを削除する"
-        onPress={() => setAction('delete')}
-        variant="danger"
-      />
       {action ? (
         <ConfirmationDialog
           action={deleting ? '削除する' : 'ログアウトする'}
@@ -391,11 +438,9 @@ export function AccountScreen({
         <SignIn onComplete={onComplete} supported={supported} />
       )}
       {!user && onOpenRoutes ? (
-        <Button
-          label="保存したルートを見る"
-          onPress={onOpenRoutes}
-          variant="secondary"
-        />
+        <SettingsGroup>
+          <SavedRoutesRow onPress={onOpenRoutes} />
+        </SettingsGroup>
       ) : null}
       {onBack ? <Button label="戻る" onPress={onBack} variant="ghost" /> : null}
     </AuthPage>
