@@ -29,6 +29,8 @@ sudo -n systemctl start geek-poc-deploy.service
 
 インストーラーは初回だけ、データベース用パスワードと利用者登録用の招待コードを生成して `/etc/geek-poc/runtime.env` に保存します。権限は root の読み書きに限ります。登録用のコードはテスターへ安全な経路で共有してください。サーバー側の地図プレビューを有効にする場合は、同ファイルに `GOOGLE_MAPS_API_KEY` と `GOOGLE_MAPS_URL_SIGNING_SECRET` を設定します。Web 版の配信元が決まった場合は、`CORS_ORIGINS` に必要なオリジンのみをカンマ区切りで設定します。
 
+本番用 Compose は招待制を必須にします。`REGISTRATION_CODE` が未設定または空文字なら Compose の構成検証で停止します。空白だけなら、マイグレーションの DB 接続前および API 起動時に設定検証で停止します。既存の本番ホストにもこの設定を反映するには、以下の手順で Compose ファイルを更新してください。エラー時は値をログに出さず、`sudoedit /etc/geek-poc/runtime.env` で修正してください。開発用 Compose では従来どおり招待コードを省略できます。
+
 デプロイ設定を更新する場合は、コードレビューと CI が通ったリビジョンの `deploy/install.sh` を再実行します。実行中のサービスに環境設定だけを反映する場合は、デプロイ処理が走っていないことを確認し、次のコマンドで API を再作成します。
 
 ```sh
