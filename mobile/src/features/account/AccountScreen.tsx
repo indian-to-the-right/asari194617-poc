@@ -19,6 +19,7 @@ import { ConfirmationDialog } from './ConfirmationDialog';
 import { passkeyErrorMessage } from './passkeyErrors';
 import { PasskeySettings } from './PasskeySettings';
 import { getPasskey, isPasskeySupported } from './passkeys';
+import { LogoutNotice, OtherSessions } from './SessionControls';
 
 const styles = StyleSheet.create({
   identity: { flex: 1 },
@@ -182,6 +183,7 @@ function SignIn({
   return (
     <>
       <ScreenHeader title="ログインする" />
+      <LogoutNotice />
       <EmailForm disabled={busy} />
       {supported ? (
         <>
@@ -275,6 +277,7 @@ function AccountDetails({
           variant="secondary"
         />
       ) : null}
+      <OtherSessions />
       <Button
         icon={<LogOut color={colors.text} size={18} />}
         label="ログアウトする"
