@@ -1,13 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 from app import auth
-from app.main import create_app
-from app.models import AuthLink, AuthRateLimit, Base, SessionToken, User, utcnow
+from app.config import Settings
+from app.models import AuthLink, AuthRateLimit, SessionToken, User, utcnow
 
 EMAIL = "rider@example.org"
 
@@ -21,21 +21,6 @@ def outbox(monkeypatch):
 
     monkeypatch.setattr(auth, "send_sign_in_link", capture)
     return messages
-
-
-@pytest.fixture
-def concurrent_client(client, tmp_path):
-    if client.app.state.engine.dialect.name != "sqlite":
-        yield client
-        return
-
-    settings = client.app.state.settings.model_copy(
-        update={"database_url": f"sqlite:///{tmp_path / 'auth_race.db'}"}
-    )
-    application = create_app(settings)
-    Base.metadata.create_all(application.state.engine)
-    with TestClient(application) as threaded_client:
-        yield threaded_client
 
 
 def bearer(token):
@@ -105,8 +90,10 @@ def test_sign_up_then_sign_in_uses_email_and_opaque_tokens(client, outbox, sessi
         assert row.token_digest == auth.token_digest(mail_token)
         assert row.token_digest != mail_token
 
-    ticket = verify(client, mail_token).json()["registration_ticket"]
-    data = register(client, ticket)
+    verification = verify(client, mail_token)
+    assert verification.status_code == 200
+    assert set(verification.json()) == {"registration_ticket"}
+    data = register(client, verification.json()["registration_ticket"])
     assert data.status_code == 201
     account = data.json()
     assert account["user"] == {
@@ -141,16 +128,28 @@ def test_purpose_isolation_and_single_use(client, outbox):
     assert register(client, ticket).status_code == 400
 
 
-def test_wrong_invite_leaves_ticket_available(client, outbox, monkeypatch):
+@pytest.mark.parametrize("legacy_code", [None, "", "retired-invite"])
+def test_legacy_invite_environment_does_not_block_verified_signup(
+    client, outbox, monkeypatch, legacy_code
+):
+    monkeypatch.setenv("REQUIRE_REGISTRATION_CODE", "true")
+    if legacy_code is None:
+        monkeypatch.delenv("REGISTRATION_CODE", raising=False)
+    else:
+        monkeypatch.setenv("REGISTRATION_CODE", legacy_code)
     monkeypatch.setattr(
         client.app.state,
         "settings",
-        client.app.state.settings.model_copy(update={"registration_code": "試走会"}),
+        Settings(_env_file=None),
     )
+    assert register(client, ticket_for(client, outbox)).status_code == 201
+
+
+def test_registration_accepts_legacy_client_invite_field(client, outbox):
     ticket = ticket_for(client, outbox)
-    assert register(client, ticket).status_code == 403
-    assert register(client, ticket, registration_code="wrong").status_code == 403
-    assert register(client, ticket, registration_code="試走会").status_code == 201
+    account = register(client, ticket, registration_code="old-client-code")
+    assert account.status_code == 201
+    assert client.get("/v1/me", headers=bearer(account.json()["token"])).status_code == 200
 
 
 def test_conflicting_username_leaves_ticket_available(client, outbox):
@@ -319,19 +318,31 @@ def test_concurrent_email_requests_share_one_quota(concurrent_client, outbox, mo
     assert len(outbox) == 1
 
 
-def test_concurrent_bindings_can_set_only_one_email(concurrent_client, outbox):
+def test_concurrent_bindings_can_set_only_one_email(concurrent_client, outbox, monkeypatch):
     session_factory = concurrent_client.app.state.session_factory
-    _user_id, old_session = add_legacy_rider(session_factory)
+    user_id, old_session = add_legacy_rider(session_factory)
     for email in (EMAIL, "other@example.org"):
         response = concurrent_client.post(
             "/v1/auth/email/link", json={"email": email}, headers=old_session
         )
         assert response.status_code == 202
+
+    before_binding = Barrier(2, timeout=5)
+    bind_email = auth.bind_legacy_email
+
+    def bind_together(db, user, link, settings):
+        before_binding.wait()
+        return bind_email(db, user, link, settings)
+
+    monkeypatch.setattr(auth, "bind_legacy_email", bind_together)
     with ThreadPoolExecutor(max_workers=2) as pool:
         requests = [
             pool.submit(verify, concurrent_client, token, old_session) for _email, token in outbox
         ]
-        assert sorted(request.result().status_code for request in requests) == [200, 409]
+        statuses = [request.result(timeout=10).status_code for request in requests]
+    assert sorted(statuses) == [200, 409]
+    with session_factory() as db:
+        assert db.get(User, user_id).email == outbox[statuses.index(200)][0]
 
 
 def test_logout_others_preserves_current_session_and_other_accounts(client, outbox, auth_header):

@@ -51,7 +51,6 @@ class RegisterInput(BaseModel):
     registration_ticket: str = Field(min_length=1, max_length=256)
     username: str = Field(min_length=3, max_length=32, pattern=r"^[a-z0-9][a-z0-9_-]+$")
     display_name: str = Field(min_length=1, max_length=50)
-    registration_code: str | None = Field(default=None, max_length=128)
 
     @field_validator("username", mode="before")
     @classmethod
@@ -322,6 +321,9 @@ def bind_legacy_email(db: Session, user: User, link: AuthLink, settings: Setting
 def verify_email(
     payload: VerifyInput, db: Database, settings: AuthSettings, credentials: Credentials
 ) -> TokenResponse | RegistrationTicketResponse:
+    if db.get_bind().dialect.name in {"mysql", "mariadb"}:
+        # Let the conditional writes see the latest committed row after waiting for a lock.
+        db.connection(execution_options={"isolation_level": "READ COMMITTED"})
     link = read_link(db, payload.token, (SIGN_IN, LINK_EMAIL))
     if link.purpose == LINK_EMAIL:
         user = optional_user(credentials, db)
@@ -346,12 +348,6 @@ def verify_email(
 @router.post("/auth/register", status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterInput, db: Database, settings: AuthSettings) -> TokenResponse:
     link = read_link(db, payload.registration_ticket, (REGISTER,))
-    invite = settings.registration_code
-    if invite and not secrets.compare_digest(
-        (payload.registration_code or "").encode(), invite.encode()
-    ):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Invalid registration code")
-
     consume_link(db, link)
     user = User(username=payload.username, display_name=payload.display_name, email=link.email)
     db.add(user)

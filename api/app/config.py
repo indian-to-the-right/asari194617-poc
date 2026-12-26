@@ -11,7 +11,6 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str = Field(default="sqlite:///./yorimichi.db", repr=False)
-    registration_code: str | None = Field(default=None, repr=False)
     google_maps_api_key: str | None = Field(default=None, repr=False)
     google_maps_url_signing_secret: str | None = Field(default=None, repr=False)
     google_places_api_key: str | None = Field(default=None, repr=False)
@@ -43,7 +42,6 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "registration_code",
         "google_maps_api_key",
         "google_maps_url_signing_secret",
         "google_places_api_key",

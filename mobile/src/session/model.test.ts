@@ -14,7 +14,6 @@ const registration = {
   registration_ticket: 'verified-email-ticket',
   username: user.username,
   display_name: user.display_name,
-  registration_code: 'code',
 };
 
 function fixture(savedToken: string | null = null) {
