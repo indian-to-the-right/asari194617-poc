@@ -62,6 +62,25 @@ curl -fsS http://127.0.0.1:18097/healthz
 curl -fsS https://api.geek-poc.asari194617.com/healthz
 ```
 
+## API の切り替えに失敗した場合
+
+旧版の起動とホストからの `/healthz` がともに成功すると、切り戻し結果は `restored` です。`failed` は旧版も応答を確認できなかった場合、`unavailable` は初回配布で旧版がない場合です。いずれも systemd の journal に `deployment_switch_failed` をエラーとして記録します。サービスの環境変数 `DEPLOY_NOTIFY_COMMAND` に通知コマンドの絶対パスを設定すると、標準入力に `event`、`target_sha`、`previous_sha`、`rollback` を含む JSON を1回渡します。
+
+対象 SHA の記録が残っている間、タイマーは同じ版を配布しません。別の署名・CI 検証済み SHA は自動で配布します。切り替え前の通信やビルドで失敗した場合は、次回も通常どおり再試行します。
+
+1. journal に記録された SHA を変数 `sha` に設定し、`sudo -n cat "/var/lib/geek-poc/failed-deployments/$sha"` の内容を照合します。処理中断時は `pending` のまま残るため、実行中のイメージと内外の `/healthz` を確認し、必要なら旧版を起動します。
+2. 失敗の原因を取り除き、同じ SHA を再試行する場合だけ、下記の変数に対象 SHA を設定して実行します。ロックを取れない場合は進行中の処理が終わるまで待ちます。再試行でも最新の main、署名、CI を確認します。
+
+```sh
+sha='<対象SHAの40文字>'
+dir=/var/lib/geek-poc/failed-deployments
+if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+  sudo -n flock -n /var/lib/geek-poc/.deployment.lock \
+    mv -- "$dir/$sha" "$dir/$sha.$(date -u +%Y%m%dT%H%M%SZ).retry" &&
+    sudo -n systemctl start geek-poc-deploy.service
+fi
+```
+
 デプロイは移行前に DB をダンプし、root だけが読める `/var/lib/geek-poc/pre-deploy.sql.gz` に保存します。初回以降は、新しい API がヘルスチェックに失敗すると直前の API イメージを再起動します。同じ稼働中リビジョンからの再試行では、最初のバックアップを保持します。DB を巻き戻す必要がある場合は、ログを確認してから別インスタンスへの復元を検証してください。スキーマ変更は直前の API からも使えるように設計してください。
 
 ## 定期バックアップと復元確認

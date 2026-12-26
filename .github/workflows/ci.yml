@@ -38,6 +38,8 @@ jobs:
       - run: uv sync --locked
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
+      - name: Verify rollback and retry after a failed API switch
+        run: bash ../deploy/tests/rollback.sh
       - run: uv run --no-sync pytest --cov=app --cov-report=term-missing --cov-fail-under=80
 
   mobile:
