@@ -59,6 +59,7 @@ unset RESEND_API_KEY
 cat >"$sandbox/config/runtime.env" <<'ENV'
 MARIADB_PASSWORD=test-secret
 MARIADB_ROOT_PASSWORD=test-secret
+REGISTRATION_CODE=fixture-invite-code
 MAIL_FROM=rider@example.com
 EMAIL_LINK_BASE_URL=https://example.com
 APPLE_TEAM_ID=A123456789
