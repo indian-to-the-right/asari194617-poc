@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '../../api';
 import { createSessionModel } from '../../session/model';
+import { FavoriteProvider } from '../favorites';
 import { DiscoverScreen } from './DiscoverScreen';
 
 const { renderToStaticMarkup } = await vi.importActual<{
@@ -34,11 +35,15 @@ vi.mock('./SpotCard', () => ({ SpotCard: () => 'saved control' }));
 function renderFocused() {
   useFocusEffect.mockClear();
   const output = renderToStaticMarkup(
-    createElement(DiscoverScreen, {
-      onOpenMap: vi.fn(),
-      onOpenSpot: vi.fn(),
-      onRequireAccount: vi.fn(),
-    }),
+    createElement(
+      FavoriteProvider,
+      null,
+      createElement(DiscoverScreen, {
+        onOpenMap: vi.fn(),
+        onOpenSpot: vi.fn(),
+        onRequireAccount: vi.fn(),
+      }),
+    ),
   );
   for (const [effect] of useFocusEffect.mock.calls) effect();
   return output;
