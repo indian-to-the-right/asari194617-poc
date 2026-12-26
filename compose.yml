@@ -1,0 +1,80 @@
+name: geek-poc
+
+x-api: &api-service
+  image: ${API_IMAGE:-geek-poc-api:local}
+  build:
+    context: ./api
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  environment:
+    DATABASE_URL: mysql+pymysql://${MARIADB_USER:-geek_poc}:${MARIADB_PASSWORD:?Set MARIADB_PASSWORD in .env}@db:3306/${MARIADB_DATABASE:-geek_poc}?charset=utf8mb4
+    REGISTRATION_CODE: ${REGISTRATION_CODE:-}
+    SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-336}
+    CORS_ORIGINS: ${CORS_ORIGINS:-}
+    GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+    GOOGLE_MAPS_URL_SIGNING_SECRET: ${GOOGLE_MAPS_URL_SIGNING_SECRET:-}
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: mariadb:11.8
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: ${MARIADB_DATABASE:-geek_poc}
+      MARIADB_USER: ${MARIADB_USER:-geek_poc}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?Set MARIADB_PASSWORD in .env}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?Set MARIADB_ROOT_PASSWORD in .env}
+      TZ: UTC
+    volumes:
+      - mariadb:/var/lib/mysql
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 12
+
+  migrate:
+    <<: *api-service
+    command: [alembic, upgrade, head]
+
+  seed:
+    <<: *api-service
+    command: [python, -m, app.seed]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    <<: *api-service
+    restart: unless-stopped
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).close()
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 5
+
+volumes:
+  mariadb:

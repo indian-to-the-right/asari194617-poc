@@ -1,0 +1,9 @@
+services:
+  migrate:
+    build: !reset null
+  seed:
+    build: !reset null
+  api:
+    build: !reset null
+    ports: !override
+      - "127.0.0.1:18097:8000"

@@ -1,0 +1,125 @@
+name: TestFlight
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: testflight-ios
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify main and the production API
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Verify CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id="$(gh api --method GET "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -F per_page=1 |
+            jq -r --arg sha "$GITHUB_SHA" '.workflow_runs[0] | select(.head_sha == $sha) | .id')"
+          if [[ -z "$run_id" ]]; then
+            echo "::error::No main CI run exists for $GITHUB_SHA."
+            exit 1
+          fi
+
+          jobs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100")"
+          for required in api mobile mariadb; do
+            if ! jq -e --arg required "$required" \
+              'any(.jobs[]; .name == $required and .conclusion == "success")' \
+              <<<"$jobs" >/dev/null; then
+              echo "::error::The $required job must pass for $GITHUB_SHA."
+              exit 1
+            fi
+          done
+
+      - name: Check the production API
+        run: |
+          curl --fail --silent --show-error --retry 3 --max-time 10 \
+            https://api.geek-poc.asari194617.com/healthz |
+            jq -e '.status == "ok"'
+
+  upload:
+    name: Upload iOS build to TestFlight
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: testflight
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      EXPO_PROJECT_ID: ${{ vars.EXPO_PROJECT_ID }}
+      ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+    steps:
+      - name: Check release configuration
+        working-directory: .
+        run: |
+          if ! [[ "$EXPO_PROJECT_ID" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
+            echo "::error::Set EXPO_PROJECT_ID on the testflight environment."
+            exit 1
+          fi
+          if ! [[ "$ASC_APP_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Set ASC_APP_ID on the testflight environment."
+            exit 1
+          fi
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install mobile dependencies
+        run: npm ci
+
+      - name: Build the iOS binary
+        id: build
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [[ -z "$EXPO_TOKEN" ]]; then
+            echo "::error::Set EXPO_TOKEN on the testflight environment."
+            exit 1
+          fi
+
+          build_json="$RUNNER_TEMP/ios-build.json"
+          npx --yes eas-cli@28.5.0 build --platform ios --profile testflight \
+            --non-interactive --wait --json >"$build_json"
+          build_id="$(jq -er '
+            [.[] | select(.platform == "IOS" and .status == "FINISHED")] |
+            if length == 1 then .[0].id else error("Expected one completed iOS build") end
+          ' "$build_json")"
+          if ! [[ "$build_id" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
+            echo "::error::EAS did not return a valid iOS build ID."
+            exit 1
+          fi
+          echo "build_id=$build_id" >>"$GITHUB_OUTPUT"
+
+      - name: Upload this iOS binary
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          BUILD_ID: ${{ steps.build.outputs.build_id }}
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const configPath = 'eas.json';
+          const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+          config.submit.testflight.ios.ascAppId = process.env.ASC_APP_ID;
+          fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
+          NODE
+          npx --yes eas-cli@28.5.0 submit --platform ios --profile testflight \
+            --id "$BUILD_ID" --non-interactive --wait --no-auto-testflight-setup
