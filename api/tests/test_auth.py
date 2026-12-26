@@ -334,6 +334,38 @@ def test_concurrent_bindings_can_set_only_one_email(concurrent_client, outbox):
         assert sorted(request.result().status_code for request in requests) == [200, 409]
 
 
+def test_logout_others_preserves_current_session_and_other_accounts(client, outbox, auth_header):
+    account = register(client, ticket_for(client, outbox)).json()
+    first = bearer(account["token"])
+    second = bearer(verify(client, request_email(client, outbox)).json()["token"])
+    current = bearer(verify(client, request_email(client, outbox)).json()["token"])
+
+    for _ in range(2):
+        result = client.post("/v1/auth/logout-others", headers=current)
+        assert result.status_code == 204
+        assert not result.content
+    assert client.get("/v1/me", headers=first).status_code == 401
+    assert client.get("/v1/me", headers=second).status_code == 401
+    assert client.post("/v1/auth/logout-others", headers=first).status_code == 401
+    assert client.get("/v1/me", headers=current).status_code == 200
+    assert client.get("/v1/me", headers=auth_header).status_code == 200
+
+
+def test_logout_others_requires_a_live_session(client, outbox, session_factory):
+    account = register(client, ticket_for(client, outbox)).json()
+    current = bearer(verify(client, request_email(client, outbox)).json()["token"])
+    with session_factory.begin() as db:
+        db.execute(
+            update(SessionToken)
+            .where(SessionToken.token_hash == auth.token_digest(account["token"]))
+            .values(expires_at=utcnow() - timedelta(seconds=1))
+        )
+    assert client.post("/v1/auth/logout-others").status_code == 401
+    response = client.post("/v1/auth/logout-others", headers=bearer(account["token"]))
+    assert response.status_code == 401
+    assert client.get("/v1/me", headers=current).status_code == 200
+
+
 def test_logout_and_account_deletion_revoke_the_correct_sessions(client, outbox, session_factory):
     first = register(client, ticket_for(client, outbox)).json()
     second = verify(client, request_email(client, outbox)).json()
