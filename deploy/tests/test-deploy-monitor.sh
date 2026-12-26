@@ -51,6 +51,9 @@ verified=false now=115
 poll signature_unverified
 verified=true conclusion='"success"' now=120
 poll required_checks_missing
+# The published API image is also required for production.
+jobs='["mobile","api","mariadb","deploy-ready"]' now=130
+poll required_checks_missing
 conclusion='"failure"' now=159
 poll ci_failed
 [[ ! -s events ]]
@@ -70,7 +73,7 @@ jq -es --arg target "$target" --arg current "$current" '. == [{
 }]' events
 
 # Passing all checks reaches the mocked git command. Simulate the subsequent switch.
-conclusion='"success"' jobs='["mobile","api","mariadb","deploy-ready"]'
+conclusion='"success"' jobs='["mobile","api","mariadb","publish-api","deploy-ready"]'
 status=0
 bash deploy-main.sh || status=$?
 [[ $status == 72 ]]
