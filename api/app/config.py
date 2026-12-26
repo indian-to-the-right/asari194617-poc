@@ -1,9 +1,9 @@
 from ipaddress import ip_address
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
 from fastapi import Request
-from pydantic import AnyHttpUrl, Field, field_validator
+from pydantic import AnyHttpUrl, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str = Field(default="sqlite:///./yorimichi.db", repr=False)
+    require_registration_code: bool = False
     registration_code: str | None = Field(default=None, repr=False)
     google_maps_api_key: str | None = Field(default=None, repr=False)
     google_maps_url_signing_secret: str | None = Field(default=None, repr=False)
@@ -30,6 +31,12 @@ class Settings(BaseSettings):
     passkey_allowed_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
     session_ttl_hours: int = Field(default=336, ge=1, le=720)
+
+    @model_validator(mode="after")
+    def check_invite_policy(self) -> Self:
+        if self.require_registration_code and not (self.registration_code or "").strip():
+            raise ValueError("Invite-only registration requires a nonblank REGISTRATION_CODE")
+        return self
 
     @property
     def google_places_configured(self) -> bool:

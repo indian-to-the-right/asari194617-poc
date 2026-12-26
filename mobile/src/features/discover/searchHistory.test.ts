@@ -5,6 +5,7 @@ import {
   createSearchHistory,
   MAX_SEARCH_LENGTH,
   searchTermKey,
+  type HistoryDeletion,
 } from './searchHistory';
 
 function setup(stored: string | null = null) {
@@ -76,6 +77,48 @@ test('serializes read and writes when a search and removal happen together', asy
   expect(history.getSnapshot()).toEqual(['海', '新潟市']);
 });
 
+test.each<{ action: HistoryDeletion; remaining: string[] }>([
+  { action: { type: 'remove', query: '海' }, remaining: ['温泉'] },
+  { action: { type: 'clear' }, remaining: [] },
+])(
+  'reports $action.type failure and preserves the entry until retry succeeds',
+  async ({ action, remaining }) => {
+    const { history, read, write } = setup('["温泉","海"]');
+    await history.load();
+    const changed = vi.fn();
+    history.subscribe(changed);
+    write.mockRejectedValueOnce(new Error('unavailable'));
+
+    await expect(history.dispatch(action)).resolves.toBe(false);
+    expect(history.getSnapshot()).toEqual(['温泉', '海']);
+    expect(changed).not.toHaveBeenCalled();
+    expect(await read()).toBe('["温泉","海"]');
+
+    await expect(history.dispatch(action)).resolves.toBe(true);
+    expect(history.getSnapshot()).toEqual(remaining);
+    expect(changed).toHaveBeenCalledOnce();
+
+    const restarted = createSearchHistory({ read, write });
+    await restarted.load();
+    expect(restarted.getSnapshot()).toEqual(remaining);
+  },
+);
+
+test('does not publish a deletion while the write is pending', async () => {
+  const { history, write } = setup('["温泉"]');
+  await history.load();
+  const saving = Promise.withResolvers<void>();
+  write.mockReturnValueOnce(saving.promise);
+  const removing = history.dispatch({ type: 'clear' });
+  await Promise.resolve();
+  expect(write).toHaveBeenCalledWith('[]');
+  expect(history.getSnapshot()).toEqual(['温泉']);
+
+  saving.resolve();
+  await expect(removing).resolves.toBe(true);
+  expect(history.getSnapshot()).toEqual([]);
+});
+
 test.each([
   ['malformed JSON', '\u007b'],
   ['a non-array', '{"query":"温泉"}'],
@@ -100,8 +143,10 @@ test('keeps history usable in memory with unavailable device storage', async () 
     read: vi.fn().mockRejectedValue(unavailable),
     write: vi.fn().mockRejectedValue(unavailable),
   });
-  await history.dispatch({ type: 'remember', query: '海' });
+  await expect(
+    history.dispatch({ type: 'remember', query: '海' }),
+  ).resolves.toBe(false);
   expect(history.getSnapshot()).toEqual(['海']);
-  await history.dispatch({ type: 'clear' });
-  expect(history.getSnapshot()).toEqual([]);
+  await expect(history.dispatch({ type: 'clear' })).resolves.toBe(false);
+  expect(history.getSnapshot()).toEqual(['海']);
 });
