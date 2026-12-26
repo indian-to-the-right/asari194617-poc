@@ -157,6 +157,11 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+    env:
+      ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+      ASC_BETA_GROUP_ID: ${{ vars.ASC_BETA_GROUP_ID }}
+      ASC_API_KEY_ID: ${{ vars.ASC_API_KEY_ID }}
+      ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
     defaults:
       run:
         working-directory: mobile
@@ -166,11 +171,23 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
 
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: testflight-workflow
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: mobile/package-lock.json
+
+      - name: Verify the internal TestFlight group
+        env:
+          ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
+        run: node ../testflight-workflow/.github/scripts/assign-testflight-build.mjs --check-group
 
       - name: Install mobile dependencies
         run: npm ci
@@ -189,11 +206,10 @@ jobs:
           pod install --project-directory=ios
 
       - name: Archive, sign, and upload for internal TestFlight testing
+        id: archive
         env:
           GOOGLE_MAPS_IOS_API_KEY: ${{ secrets.GOOGLE_MAPS_IOS_API_KEY }}
           ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
-          ASC_API_KEY_ID: ${{ vars.ASC_API_KEY_ID }}
-          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
         run: |
           set -euo pipefail
           if ! [[ -n "$ASC_API_KEY" && "$ASC_API_KEY_ID" =~ ^[A-Z0-9]{10}$ &&
@@ -220,6 +236,13 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
             CURRENT_PROJECT_VERSION="$build_number"
 
+          app_version="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$archive/Info.plist")"
+          archived_build="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleVersion' "$archive/Info.plist")"
+          if ! [[ "$app_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$archived_build" == "$build_number" ]]; then
+            echo '::error::Xcode did not archive the expected version and build number.'
+            exit 1
+          fi
+
           plutil -create xml1 "$options"
           plutil -insert method -string app-store-connect "$options"
           plutil -insert destination -string upload "$options"
@@ -229,4 +252,17 @@ jobs:
           plutil -insert testFlightInternalTestingOnly -bool YES "$options"
           xcodebuild -exportArchive -archivePath "$archive" -exportPath "$private_dir/export" \
             -exportOptionsPlist "$options" "${auth[@]}"
-          printf 'Uploaded iOS build %s to internal TestFlight.\n' "$build_number" >>"$GITHUB_STEP_SUMMARY"
+          printf 'app_version=%s\nbuild_number=%s\n' "$app_version" "$build_number" >>"$GITHUB_OUTPUT"
+          printf 'Uploaded iOS build %s (%s) to internal TestFlight.\n' "$app_version" "$build_number" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for Apple and assign the uploaded build
+        timeout-minutes: 22
+        env:
+          ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
+          IOS_APP_VERSION: ${{ steps.archive.outputs.app_version }}
+          IOS_BUILD_NUMBER: ${{ steps.archive.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          node ../testflight-workflow/.github/scripts/assign-testflight-build.mjs
+          printf 'Assigned iOS build %s (%s) to the configured internal group.\n' \
+            "$IOS_APP_VERSION" "$IOS_BUILD_NUMBER" >>"$GITHUB_STEP_SUMMARY"
