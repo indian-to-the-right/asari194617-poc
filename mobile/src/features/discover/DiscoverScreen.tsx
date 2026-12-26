@@ -56,6 +56,7 @@ export function DiscoverScreen({
 
   return (
     <Screen
+      contentInsetAdjustmentBehavior="always"
       edges={['top', 'left', 'right']}
       refreshControl={
         <RefreshControl

@@ -26,10 +26,19 @@ vi.mock('expo-router', async () => {
 });
 vi.mock('react-native', () => ({
   Keyboard: { dismiss: vi.fn() },
+  useColorScheme: () => 'light',
   View: ({ children }: PropsWithChildren) => children,
-  ScrollView: ({ children }: PropsWithChildren) => children,
+  ScrollView: ({
+    children,
+    contentInsetAdjustmentBehavior,
+  }: PropsWithChildren<{ contentInsetAdjustmentBehavior?: string }>) => (
+    <div data-inset-behavior={contentInsetAdjustmentBehavior}>{children}</div>
+  ),
   RefreshControl: () => null,
   StyleSheet: { create: (styles: object) => styles },
+}));
+vi.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: ({ children }: PropsWithChildren) => children,
 }));
 vi.mock('lucide-react-native', () => ({
   RefreshCw: () => null,
@@ -40,10 +49,11 @@ vi.mock('lucide-react-native', () => ({
   MapPin: () => null,
   SquareParking: () => null,
 }));
-vi.mock('@/ui', () => {
+vi.mock('@/ui', async () => {
+  const { Screen } = await import('../../ui/layout');
   const content = ({ children }: PropsWithChildren) => children;
   return {
-    Screen: content,
+    Screen,
     Row: content,
     ThemedText: content,
     Card: content,
@@ -198,6 +208,11 @@ describe.each([false, true])(
       vi.mocked(api.getSpot).mockResolvedValue({ ...spot, id: last });
 
       await render('search', saved);
+      if (!saved) {
+        expect(
+          button(more).closest('[data-inset-behavior="always"]'),
+        ).not.toBeNull();
+      }
       for (let i = 1; i < pages; i++) await act(() => button(more).click());
       expect(container.querySelectorAll('[data-spot]')).toHaveLength(
         size * pages,
