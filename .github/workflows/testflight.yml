@@ -38,7 +38,7 @@ jobs:
     name: Verify the revision, main CI, and the production API
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     outputs:
       commit: ${{ steps.revision.outputs.commit }}
     permissions:
@@ -121,26 +121,30 @@ jobs:
             fi
           done
 
-      - name: Wait for the production API and iOS association
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Read API requirements from the exact iOS revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.revision.outputs.commit }}
         run: |
           set -euo pipefail
-          api=https://api.geek-poc.asari194617.com
-          app="$APPLE_TEAM_ID.com.asari194617.geekpoc"
-          for poll in {1..25}; do
-            if curl --fail --silent --show-error --max-time 5 "$api/healthz" |
-              jq -e '.status == "ok"' >/dev/null &&
-              curl --fail --silent --show-error --max-time 5 "$api/.well-known/apple-app-site-association" |
-              jq -e --arg app "$app" '
-                (.webcredentials.apps | index($app) != null) and
-                any(.applinks.details[]; (.appIDs | index($app) != null) and
-                  any(.components[]; .["/"] == "/auth/verify"))
-              ' >/dev/null; then
-              exit 0
-            fi
-            if [[ "$poll" != 25 ]]; then sleep 15; fi
-          done
-          echo "::error::The production API or iOS association is unavailable."
-          exit 1
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "/repos/$GITHUB_REPOSITORY/contents/mobile/api-requirements.json?ref=$COMMIT" \
+            >"$RUNNER_TEMP/api-requirements.json" || {
+              echo "::error::Cannot read mobile/api-requirements.json for $COMMIT."
+              exit 1
+            }
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Wait for the required production API features and iOS association
+        run: node .github/scripts/check-testflight-api.mjs "$RUNNER_TEMP/api-requirements.json"
 
   upload:
     name: Upload iOS build to TestFlight

@@ -53,6 +53,7 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: mobile/package-lock.json
+      - run: node --test ../.github/scripts/check-testflight-api.test.mjs
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
