@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     JSON,
@@ -108,6 +108,14 @@ class PasskeyChallenge(Base):
     )
     expires_at: Mapped[datetime] = mapped_column(utc_datetime, index=True)
     consumed_at: Mapped[datetime | None] = mapped_column(utc_datetime)
+
+
+class DailyMetric(Base):
+    __tablename__ = "daily_metrics"
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    metric: Mapped[str] = mapped_column(String(32), primary_key=True)
+    total: Mapped[int] = mapped_column(BigInteger)
 
 
 class SearchTerm(Base):
