@@ -21,7 +21,7 @@ ExpoアプリがFastAPIにアクセスし、FastAPIがSQLAlchemy経由でMariaDB
 | メール認証と登録 | `POST /v1/auth/email/request`、`POST /v1/auth/email/verify`、`POST /v1/auth/register` |
 | 既存アカウントにメールを連携する | `POST /v1/auth/email/link` |
 | iOSでパスキーを登録・利用する | `/v1/auth/passkeys` 配下 |
-| セッションとアカウントを管理する | `POST /v1/auth/logout`、`GET /v1/me`、`DELETE /v1/me` |
+| セッションとアカウントを管理する | `POST /v1/auth/logout`、`POST /v1/auth/logout-others`、`GET /v1/me`、`DELETE /v1/me` |
 | スポットを探す | `GET /v1/spots`、`GET /v1/spots/{id}` |
 | 検索語を確認する | `GET /v1/spots/search-suggestions`、`POST /v1/spots/search-events` |
 | 施設の写真を取得する | `GET /v1/spot-photos/{id}` |

@@ -12,7 +12,6 @@ export interface Registration {
   registration_ticket: string;
   username: string;
   display_name: string;
-  registration_code?: string;
 }
 
 export interface AuthSession {

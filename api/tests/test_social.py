@@ -1,16 +1,14 @@
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import event, select, update
 
 from app.auth import issue_session
-from app.config import Settings
-from app.main import create_app
-from app.models import Base, Post, PostLike, PostReport, Spot, User
+from app.models import Post, PostLike, PostReport, Spot, User
 
 
 @pytest.fixture
@@ -173,12 +171,16 @@ def test_post_retries_reuse_the_original_and_scope_keys_to_author(
     assert len(client.get("/v1/posts").json()) == 2
 
 
-def test_concurrent_post_retries_create_only_one_row(tmp_path):
-    application = create_app(
-        Settings(_env_file=None, database_url=f"sqlite:///{tmp_path / 'retry.db'}")
-    )
-    Base.metadata.create_all(application.state.engine)
+@pytest.mark.parametrize("different_body", [False, True], ids=["same-body", "different-body"])
+def test_concurrent_post_retries_create_only_one_row(concurrent_client, different_body):
+    application = concurrent_client.app
+    if expected := os.environ.get("EXPECTED_TEST_DATABASE"):
+        dialect = application.state.engine.dialect
+        backend = "mariadb" if getattr(dialect, "is_mariadb", False) else dialect.name
+        assert backend == expected
+
     both_writers = Barrier(2, timeout=5)
+    connection_ids = set()
     with application.state.session_factory() as db:
         user = User(
             username="concurrent_rider",
@@ -193,21 +195,29 @@ def test_concurrent_post_retries_create_only_one_row(tmp_path):
     @event.listens_for(application.state.session_factory, "before_flush")
     def synchronize_post_writes(session, _context, _instances):
         if any(isinstance(row, Post) for row in session.new):
+            connection_ids.add(id(session.connection().connection.driver_connection))
             both_writers.wait()
 
-    with TestClient(application) as client:
-        headers = {"Authorization": f"Bearer {token}", "Idempotency-Key": str(uuid4())}
+    headers = {"Authorization": f"Bearer {token}", "Idempotency-Key": str(uuid4())}
+    original = "海に到着しました。"
+    bodies = [original, "山に到着しました。" if different_body else original]
 
-        def submit():
-            return client.post("/v1/posts", json={"body": "海に到着しました。"}, headers=headers)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [
+            pool.submit(concurrent_client.post, "/v1/posts", json={"body": body}, headers=headers)
+            for body in bodies
+        ]
+        responses = [request.result(timeout=10) for request in requests]
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            requests = [pool.submit(submit) for _ in range(2)]
-            first, second = [request.result(timeout=10) for request in requests]
-
-        assert first.status_code == second.status_code == 201
-        assert first.json() == second.json()
-        assert client.get("/v1/posts").json() == [first.json()]
+    assert len(connection_ids) == 2
+    statuses = [response.status_code for response in responses]
+    assert sorted(statuses) == [201, 409 if different_body else 201]
+    winner = statuses.index(201)
+    post = responses[winner].json()
+    assert post["body"] == bodies[winner]
+    if not different_body:
+        assert responses[0].json() == responses[1].json()
+    assert concurrent_client.get("/v1/posts").json() == [post]
 
 
 def test_post_rejects_malformed_idempotency_key(client, auth_header):

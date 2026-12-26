@@ -6,7 +6,9 @@ project=/var/lib/geek-poc
 configuration=/etc/geek-poc
 repository=indian-to-the-right/asari194617-poc
 github_api=https://api.github.com/repos/$repository
-git_remote=https://github.com/$repository.git
+repository_url=https://github.com/$repository
+git_remote=$repository_url.git
+registry_image=ghcr.io/indian-to-the-right/yorimichi-ride-api
 images=geek-poc-api
 head_ref=refs/remotes/origin/main
 export DOCKER_CONFIG="$project/docker"
@@ -58,9 +60,16 @@ jobs=$(github "actions/runs/$run/jobs?per_page=100")
 if ! jq -e '
   [.jobs[] | select(.conclusion == "success") | .name] |
   index("api") != null and index("mobile") != null and
-  index("mariadb") != null and index("deploy-ready") != null
+  index("mariadb") != null and index("publish-api") != null and
+  index("deploy-ready") != null
 ' <<< "$jobs" >/dev/null; then
   printf 'Waiting for all production checks on main (%s).\n' "$commit"
+  exit 0
+fi
+
+failure="failed-deployments/$commit"
+if [[ -f "$failure" ]]; then
+  printf 'API switch paused for %s. Check %s/%s before retrying.\n' "$commit" "$project" "$failure"
   exit 0
 fi
 
@@ -79,15 +88,53 @@ fi
 
 release=$(mktemp -d "$project/release.XXXXXXXX")
 trap 'rm -rf -- "$release"' EXIT
-git -C source.git archive "$commit" api | tar -x -C "$release"
+git -C source.git archive "$commit" compose.yml compose.production.yml | tar -x -C "$release"
 
 export API_IMAGE="$images:$commit"
-docker build --label "org.opencontainers.image.source=$git_remote" \
-  --label "org.opencontainers.image.revision=$commit" \
-  --tag "$API_IMAGE" "$release/api"
+for file in compose.yml compose.production.yml; do
+  if ! cmp -s "$release/$file" "$configuration/$file"; then
+    printf 'Deployment blocked for %s: reinstall %s with deploy/install.sh from that revision.\n' \
+      "$commit" "$file" >&2
+    exit 1
+  fi
+done
+# Compose diagnostics can include fragments of runtime.env. Never send them to the journal.
+if ! compose config --quiet >/dev/null 2>&1; then
+  printf 'Deployment blocked for %s: check runtime.env syntax and required variables in both Compose files.\n' \
+    "$commit" >&2
+  exit 1
+fi
+
+if ! statuses=$(github "commits/$commit/statuses?per_page=100") ||
+   ! digest=$(jq -er --arg run_url "$repository_url/actions/runs/$run" '
+     map(select(.context == "api-image" and .creator.login == "github-actions[bot]" and
+                .target_url == $run_url)) | first |
+     select(.state == "success") | .description |
+     select(type == "string" and length == 71 and test("^sha256:[0-9a-f]{64}$"))
+   ' <<< "$statuses" 2>/dev/null); then
+  printf 'Deployment blocked for %s: no valid API image digest for the successful CI attempt.\n' \
+    "$commit" >&2
+  exit 1
+fi
+
+image="$registry_image@$digest"
+if ! docker image pull "$image"; then
+  printf 'Deployment blocked for %s: could not pull the API image from GHCR. Check repository access.\n' \
+    "$commit" >&2
+  exit 1
+fi
+if ! docker image inspect --format '{{json .Config.Labels}}' "$image" |
+     jq -e --arg source "$repository_url" --arg revision "$commit" '
+       ."org.opencontainers.image.source" == $source and
+       ."org.opencontainers.image.revision" == $revision
+     ' >/dev/null; then
+  printf 'Deployment blocked for %s: the API image labels do not match main.\n' "$commit" >&2
+  exit 1
+fi
+docker image tag "$image" "$API_IMAGE"
 
 if [[ $(github 'commits/main' | jq -er '.sha') != "$commit" ]]; then
-  printf 'Main moved during the build. Will check again.\n'
+  printf 'Main moved while obtaining the API image. Will check again.\n'
   exit 0
 fi
 
@@ -102,20 +149,46 @@ if [[ ! -s pre-deploy.sql.gz || $(cat pre-deploy-base 2>/dev/null || true) != "$
   printf '%s\n' "$backup_base" > "$release/pre-deploy-base"
   mv "$release/pre-deploy-base" pre-deploy-base
 fi
-compose run --rm --no-deps migrate
-compose run --rm --no-deps seed
+compose run --rm --no-deps --pull never migrate
+compose run --rm --no-deps --pull never seed
 
-if ! compose up -d --no-deps --no-build --wait --wait-timeout 90 api ||
-   ! curl --fail --silent --show-error --max-time 5 \
-     --output /dev/null http://127.0.0.1:18097/healthz; then
+activate_api() {
+  API_IMAGE="$images:$1" compose up -d --no-deps --no-build --pull never --wait --wait-timeout 90 api &&
+    curl --fail --silent --show-error --max-time 5 \
+      --output /dev/null http://127.0.0.1:18097/healthz
+}
+
+record_switch() {
+  jq -nc --arg target "$commit" --arg previous "$previous" --arg rollback "$1" \
+    '{target_sha: $target, previous_sha: $previous, rollback: $rollback}' > "$release/switch"
+  mv "$release/switch" "$failure"
+}
+
+# Persist the guard before replacing the running container, including across interruptions.
+mkdir -p failed-deployments
+record_switch pending
+if ! activate_api "$commit"; then
+  rollback=unavailable
   if [[ -n "$previous" ]]; then
-    printf 'API health check failed. Restoring the previous application image.\n' >&2
-    API_IMAGE="$images:$previous" compose up -d --no-deps --no-build \
-      --wait --wait-timeout 90 api
+    if activate_api "$previous"; then
+      rollback=restored
+    else
+      rollback=failed
+    fi
+  fi
+  record_switch "$rollback"
+  notice=$(jq -c '. + {event: "deployment_switch_failed"}' "$failure")
+  printf '<3>%s\n' "$notice" >&2
+  if [[ -n "${DEPLOY_NOTIFY_COMMAND:-}" ]]; then
+    if [[ "$DEPLOY_NOTIFY_COMMAND" != /* ]] ||
+       ! timeout -k 2 15 "$DEPLOY_NOTIFY_COMMAND" <<< "$notice" >/dev/null 2>&1; then
+      printf '<3>Deployment switch notification failed for %s.\n' "$commit" >&2
+    fi
   fi
   exit 1
 fi
 
 printf '%s\n' "$commit" > "$release/current-commit"
 mv "$release/current-commit" current-commit
+rm -- "$failure"
 printf 'Deployed %s.\n' "$commit"
