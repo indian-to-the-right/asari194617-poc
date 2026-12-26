@@ -33,13 +33,26 @@ const filters: readonly { category?: SpotCategory; label: string }[] = [
   { category: 'onsen', label: '温泉に入る' },
 ];
 
-export function DiscoverScreen({
+export function DiscoverScreen(props: DiscoverScreenProps) {
+  const { status, token } = useSession();
+  if (status === 'loading') {
+    return (
+      <Screen edges={['top', 'left', 'right']}>
+        <State title="寄り道先を読み込んでいます" loading />
+      </Screen>
+    );
+  }
+
+  return <DiscoverContent {...props} token={token} />;
+}
+
+function DiscoverContent({
+  token,
   onOpenSpot,
   onOpenMap,
   onRequireAccount,
-}: DiscoverScreenProps) {
+}: DiscoverScreenProps & { token: string | null }) {
   const { colors, spacing } = useTheme();
-  const { token } = useSession();
   const [searching, setSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [category, setCategory] = useState<SpotCategory>();
