@@ -116,6 +116,8 @@ if ! [[ "$app_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$archived_build" == "$bui
   echo '::error::Xcode did not archive the expected version and build number.'
   exit 1
 fi
+archive_sdk="$(bash "$(dirname "$0")/check-testflight-archive-sdk.sh" "$archive")"
+printf 'Verified iPhoneOS SDK %s in the archived app.\n' "$archive_sdk"
 
 plutil -create xml1 "$options"
 plutil -insert method -string app-store-connect "$options"
@@ -131,4 +133,5 @@ xcodebuild -exportArchive -archivePath "$archive" -exportPath "$private_dir/expo
   -exportOptionsPlist "$options" -allowProvisioningUpdates -authenticationKeyPath "$key_file" \
   -authenticationKeyID "$ASC_API_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 printf 'app_version=%s\nbuild_number=%s\n' "$app_version" "$build_number" >>"$GITHUB_OUTPUT"
-printf 'Uploaded iOS build %s (%s) to internal TestFlight.\n' "$app_version" "$build_number" >>"$GITHUB_STEP_SUMMARY"
+printf 'Uploaded iOS build %s (%s) to internal TestFlight with iPhoneOS SDK %s.\n' \
+  "$app_version" "$build_number" "$archive_sdk" >>"$GITHUB_STEP_SUMMARY"

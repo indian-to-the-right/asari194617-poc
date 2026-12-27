@@ -36,7 +36,7 @@ TestFlight は対象 SHA の宣言を読み、稼働中の API がすべての�
 
 1. `main` にマージした配布対象コミットにタグを付け、GitHubのReleasesから公開します。プレリリースの公開でも `TestFlight` が起動します。 [GitHubのReleaseイベント](https://docs.github.com/ja/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
 2. 公開イベントを受けたジョブが `main` 上の配布処理を起動します。配布処理は公開済みタグとコミットを照合し、そのコミットを対象に `main` のCIで `api`、`mobile`、`mariadb` が成功したことを確認します。本番APIの稼働とiOSの関連ドメイン設定も確認します。手動で配布するときは、Actionsの `TestFlight` で `main` を選び、入力欄を空のまま `Run workflow` を押します。
-3. GitHubの `macos-latest` ランナーでExpo PrebuildとCocoaPodsを実行し、一時キーチェーンに配布証明書を取り込みます。Xcodeは登録したプロファイルでiOSアプリを署名し、ワークフローの実行番号と再実行回数から付けたビルド番号で、内部テスト専用としてApp Store Connectにアップロードします。
+3. GitHubの `xcode-27` ランナーで、XcodeとiPhoneOS SDKが27以上であることを確認してから、Expo PrebuildとCocoaPodsを実行します。一時キーチェーンの配布証明書と登録したプロファイルで署名し、アーカイブの `Info.plist` と実行ファイルの両方でiOS 27以降のSDKを確認します。ワークフローの実行番号と再実行回数からビルド番号を付け、内部テスト専用としてApp Store Connectにアップロードします。 [GitHubのXcode 27ランナー](https://blog.github.com/changelog/2026-10-15-xcode-27-runner-image-generally-available/)
 4. ワークフローはAppleの処理を最大20分待ち、同じアプリのバージョンとビルド番号を照合して、指定した内部グループに追加します。Appleの処理に時間がかかってワークフローが終了した場合は、App Store Connectから同じビルドをそのグループに追加できます。 [Appleのビルド割り当てAPI](https://developer.apple.com/documentation/appstoreconnectapi/post-v1-betagroups-_id_-relationships-builds)
 
 ## iPhoneで確認する
@@ -46,5 +46,7 @@ TestFlight は対象 SHA の宣言を読み、稼働中の API がすべての�
 初回登録を確認する場合は、本人が受信できるテスト用アドレスにリンクを送り、iPhoneで開きます。プロフィールを入力して登録したら、アカウント画面でパスキーを追加します。ログアウト後、メールのリンクとパスキーでそれぞれ同じアカウントに戻れることを確認します。
 
 ## Xcodeからアップロードする
+
+Xcode 27以降を選び、`xcrun --sdk iphoneos --show-sdk-version` でiOS 27以降のSDKが使われることを確認します。 [Appleの提出要件](https://developer.apple.com/app-store/submitting/)
 
 手動で配布する場合は、CIを通過した `main` をMacでチェックアウトします。XcodeのSettings → Apple Accountsで、対象チームのApple Accountにサインインします。`mobile/` で `GOOGLE_MAPS_IOS_API_KEY` を環境変数に設定し、`npm ci` と `npx expo prebuild --platform ios` を実行します。`ios/` に生成された `.xcworkspace` を開き、Signing & Capabilitiesで対象チームとバンドルIDを確認します。Generalで最新の配布済み番号より大きいビルド番号を設定し、Product → Archiveでアーカイブします。Organizerの「Distribute App」で「TestFlight Internal Only」を選びます。Appleの処理後にApp Store Connectを開き、ビルドを「よりみちライド内部テスト」に追加します。 [AppleのXcode配布手順](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
