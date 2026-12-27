@@ -21,9 +21,8 @@ import {
   finishInterfaceGuide,
   useInterfaceGuideState,
 } from './interfaceGuideState';
+import { measureNativeTab, type GuideFrame } from './nativeTabMeasurement';
 import { useOnboarding } from './useOnboarding';
-
-type Frame = { x: number; y: number; width: number; height: number };
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
@@ -38,34 +37,33 @@ const styles = StyleSheet.create({
   },
 });
 
-function nativeTabFrame(
+function androidTabFrame(
   target: GuideTarget,
   width: number,
   height: number,
   bottom: number,
 ) {
-  if (Platform.OS === 'web' || width > 600 || width > height) return null;
+  if (Platform.OS !== 'android' || width > 600 || width > height) return null;
   const tab = Object.values(guideTabs).find((item) => item.target === target);
   if (!tab) return null;
 
-  // The native tab bar belongs to the OS and exposes no individual JS layout refs.
-  const floating =
-    Platform.OS === 'ios' &&
-    Number.parseInt(String(Platform.Version), 10) >= 26;
-  const margin = floating ? 16 : 0;
-  const itemWidth = (width - 2 * margin) / Object.keys(guideTabs).length;
-  const itemHeight = floating ? 55 : Platform.OS === 'android' ? 64 : 49;
+  const itemWidth = width / Object.keys(guideTabs).length;
+  const itemHeight = 64;
   return {
-    x: margin + tab.index * itemWidth,
-    y: height - bottom - itemHeight - (floating ? 6 : 0),
+    x: tab.index * itemWidth,
+    y: height - bottom - itemHeight,
     width: itemWidth,
     height: itemHeight,
   };
 }
 
-function clampFrame(frame: Frame | null, width: number, height: number) {
+function clampFrame(
+  frame: GuideFrame | null,
+  width: number,
+  height: number,
+  margin: number,
+) {
   if (!frame) return null;
-  const margin = 4;
   const x = Math.max(0, frame.x - margin);
   const y = Math.max(0, frame.y - margin);
   const right = Math.min(width, frame.x + frame.width + margin);
@@ -75,7 +73,13 @@ function clampFrame(frame: Frame | null, width: number, height: number) {
     : null;
 }
 
-function Spotlight({ frame, color }: { frame: Frame | null; color: string }) {
+function Spotlight({
+  frame,
+  color,
+}: {
+  frame: GuideFrame | null;
+  color: string;
+}) {
   if (!frame) return <View style={[styles.scrim, StyleSheet.absoluteFill]} />;
   const { x, y, width, height } = frame;
   const scrims: ViewStyle[] = [
@@ -104,16 +108,23 @@ export function InterfaceGuide({ children }: { children: ReactNode }) {
   const { completed } = useOnboarding();
   const { colors, spacing } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
+  const window = useWindowDimensions();
   const pathname = usePathname();
   const [index, setIndex] = useState(0);
   const [revision, setRevision] = useState(0);
+  const [viewport, setViewport] = useState<{ width: number; height: number }>();
   const [measured, setMeasured] = useState<{
     target: GuideTarget;
-    frame: Frame;
+    frame: GuideFrame;
+    width: number;
+    height: number;
   }>();
+  const overlay = useRef<GuideAnchorView>(null);
   const anchors = useRef(new Map<GuideTarget, GuideAnchorView>());
   const step = interfaceGuideSteps[index];
+  const tab = guideTabs[step.route];
+  const isIOSTab = Platform.OS === 'ios' && tab.target === step.target;
+  const { width, height } = viewport ?? window;
   const visible =
     completed &&
     (guide === 'pending' || guide === 'replaying') &&
@@ -141,7 +152,25 @@ export function InterfaceGuide({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!visible || !onTargetRoute) return;
     let active = true;
+    let tabRetry: ReturnType<typeof setTimeout> | undefined;
+    let tabAttempts = 0;
+
+    async function measureIOSTab() {
+      tabAttempts += 1;
+      const nativeFrame = overlay.current
+        ? await measureNativeTab(overlay.current, tab)
+        : null;
+      if (!active) return;
+      if (nativeFrame)
+        setMeasured({ target: tab.target, frame: nativeFrame, width, height });
+      else if (tabAttempts < 6) tabRetry = setTimeout(measureIOSTab, 50);
+    }
+
     const frame = requestAnimationFrame(() => {
+      if (isIOSTab) {
+        void measureIOSTab();
+        return;
+      }
       anchors.current
         .get(step.target)
         ?.measureInWindow((x, y, anchorWidth, anchorHeight) => {
@@ -149,14 +178,26 @@ export function InterfaceGuide({ children }: { children: ReactNode }) {
           setMeasured({
             target: step.target,
             frame: { x, y, width: anchorWidth, height: anchorHeight },
+            width,
+            height,
           });
         });
     });
     return () => {
       active = false;
       cancelAnimationFrame(frame);
+      clearTimeout(tabRetry);
     };
-  }, [height, onTargetRoute, revision, step.target, visible, width]);
+  }, [
+    height,
+    isIOSTab,
+    onTargetRoute,
+    revision,
+    step.target,
+    tab,
+    visible,
+    width,
+  ]);
 
   useEffect(() => {
     if (!visible || Platform.OS === 'web') return;
@@ -172,20 +213,27 @@ export function InterfaceGuide({ children }: { children: ReactNode }) {
     void finishInterfaceGuide();
     setIndex(0);
     setMeasured(undefined);
+    setViewport(undefined);
     if (pathname !== '/') router.navigate('/');
   }
 
   const frame = clampFrame(
-    measured?.target === step.target
+    measured?.target === step.target &&
+      measured.width === width &&
+      measured.height === height &&
+      onTargetRoute
       ? measured.frame
-      : nativeTabFrame(step.target, width, height, insets.bottom),
+      : androidTabFrame(step.target, width, height, insets.bottom),
     width,
     height,
+    isIOSTab ? 0 : 4,
   );
-  const placement =
-    frame && frame.y + frame.height / 2 > height / 2
-      ? { top: insets.top + spacing.lg }
-      : { bottom: insets.bottom + spacing.lg };
+  const placeAbove = frame
+    ? frame.y + frame.height / 2 > height / 2
+    : Platform.OS === 'ios' && isIOSTab && !Platform.isPad;
+  const placement = placeAbove
+    ? { top: insets.top + spacing.lg }
+    : { bottom: insets.bottom + spacing.lg };
 
   return (
     <GuideAnchorsContext.Provider value={registry}>
@@ -197,9 +245,25 @@ export function InterfaceGuide({ children }: { children: ReactNode }) {
           statusBarTranslucent
           navigationBarTranslucent
           onRequestClose={finish}
-          onShow={Keyboard.dismiss}
+          onShow={() => {
+            Keyboard.dismiss();
+            setRevision((value) => value + 1);
+          }}
         >
-          <View accessibilityViewIsModal style={styles.fill}>
+          <View
+            ref={overlay}
+            collapsable={false}
+            accessibilityViewIsModal
+            onLayout={({ nativeEvent: { layout } }) =>
+              setViewport((previous) =>
+                previous?.width === layout.width &&
+                previous.height === layout.height
+                  ? previous
+                  : { width: layout.width, height: layout.height },
+              )
+            }
+            style={styles.fill}
+          >
             <View
               pointerEvents="none"
               style={StyleSheet.absoluteFill}
