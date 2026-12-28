@@ -2,7 +2,7 @@
 
 iOS と Android は `react-native-maps` から Google Maps SDK を使います。Web ではログイン済みの利用者に API が署名付きの Maps Static API URL を発行し、ブラウザーが Google から地図画像を読み込みます。地図の設定がない環境でも、スポット一覧と Google Maps で経路を開く操作を使えます。
 
-地図上の現在地は、利用者が許可した場合に端末で表示します。周辺の投稿とスポットを探すときは、丸めた座標を FastAPI へ渡し、公開スポットの座標と照合します。この検索は Google Places の呼び出しを増やしません。
+地図上の現在地は、利用者が許可した場合に端末で表示します。周辺の投稿とスポットを探すときは、丸めた座標を Go API へ渡し、公開スポットの座標と照合します。この検索は Google Places の呼び出しを増やしません。
 
 Google Cloud プロジェクトで Cloud Billing を有効にします。SDK の基本地図を利用する場合も請求先の設定が必要です。iOS、Android、Web には個別の API キーを作り、API とアプリの両方を制限します。 [料金の概要](https://developers.google.com/maps/billing-and-pricing/overview) [API キーを保護する方法](https://developers.google.com/maps/api-security-best-practices)
 
@@ -73,7 +73,7 @@ Google Cloud プロジェクトで Cloud Billing を有効にします。SDK の
 
 1. Google Cloud コンソールで同じアプリ専用プロジェクトの Maps Static API を有効にします。Web 専用の新しい API キーを作成し、許可する API を Maps Static API に絞ります。アプリケーション制限には、Web アプリを配信するオリジンを指定します。ローカルの確認に使うキーでは、実際の開発用オリジンを指定します。開発用のキーと公開用のキーを分けます。
 2. [キーと認証情報](https://console.cloud.google.com/google/maps-apis/credentials) でプロジェクトの URL 署名シークレットを確認します。[Google Maps Platform の割り当て](https://console.cloud.google.com/google/maps-apis/quotas) で Maps Static API を選び、署名なしリクエストを 0 に制限し、テスター数に応じた低い上限を設定します。
-3. サーバーの環境変数 `GOOGLE_MAPS_API_KEY` に Web 用 API キーを、`GOOGLE_MAPS_URL_SIGNING_SECRET` に署名シークレットを登録します。署名シークレットは FastAPI の実行環境で管理します。設定変更後は API コンテナを再作成します。
+3. サーバーの環境変数 `GOOGLE_MAPS_API_KEY` に Web 用 API キーを、`GOOGLE_MAPS_URL_SIGNING_SECRET` に署名シークレットを登録します。署名シークレットは Go API の実行環境で管理します。設定変更後は API コンテナを再作成します。
 4. Web アプリにログインしてスポットを選び、`GET /v1/maps/static?spot_id=<id>&dark=false` が返す `{ "url": "…" }` をブラウザーから直接読み込めることを確認します。Google のクレジット表記を含む地図を表示します。ログや画面共有に URL 全体を出さず、検証結果には表示できたかどうかを記録します。
 
 Web アプリが API と別のオリジンにある場合は、API の CORS にも Web アプリのオリジンを追加します。 [Maps Static API に署名する方法](https://developers.google.com/maps/documentation/maps-static/digital-signature) [Google が地図を直接配信する方法](https://developers.google.com/maps/faq)

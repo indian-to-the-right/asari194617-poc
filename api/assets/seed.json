@@ -1,0 +1,116 @@
+{
+  "spots": [
+    {
+      "key": "kakudahama",
+      "name": "角田浜",
+      "category": "viewpoint",
+      "region": "新潟市西蒲区",
+      "description": "浜から角田岬の灯台を眺められます。空気が澄んだ日には佐渡も見えます。",
+      "latitude": 37.79721727,
+      "longitude": 138.8249198,
+      "parking": "駐車場があります。二輪は現地の案内に従ってください。",
+      "illustration": "coast",
+      "google_place_id": "ChIJU8Qpdmbq9F8RduUT9fTyZCU"
+    },
+    {
+      "key": "sorairo-kugami",
+      "name": "道の駅 SORAIRO 国上",
+      "category": "rest",
+      "region": "燕市",
+      "description": "国上山のふもとで休憩できます。直売所や食堂、足湯があります。",
+      "latitude": 37.662924,
+      "longitude": 138.825171,
+      "parking": "駐車場があります。二輪は現地の案内に従ってください。",
+      "illustration": "rest",
+      "google_place_id": "ChIJNwfNRS_l9F8R-nzlFGDD4Ys"
+    },
+    {
+      "key": "tsubame-coffee",
+      "name": "ツバメコーヒー",
+      "category": "cafe",
+      "region": "燕市",
+      "description": "自家焙煎のコーヒーを飲めます。営業日はお店の案内を確認してください。",
+      "latitude": 37.69236216,
+      "longitude": 138.88737747,
+      "parking": null,
+      "illustration": "cafe",
+      "google_place_id": "ChIJf_AzjtDl9F8RexL7QPB2n1I"
+    },
+    {
+      "key": "jonnobikan",
+      "name": "福寿温泉 じょんのび館",
+      "category": "onsen",
+      "region": "新潟市西蒲区",
+      "description": "角田山の近くで日帰り入浴ができます。館内には食堂もあります。",
+      "latitude": 37.75990759,
+      "longitude": 138.831802,
+      "parking": "駐車場があります。二輪は現地の案内に従ってください。",
+      "illustration": "onsen",
+      "google_place_id": "ChIJKX2e32_p9F8RGChwSktVoXY"
+    },
+    {
+      "key": "happodai",
+      "name": "八方台いこいの森",
+      "category": "viewpoint",
+      "region": "長岡市",
+      "description": "東山連峰の野外施設で散策できます。開場期間は長岡市の案内を確認してください。",
+      "latitude": 37.419442,
+      "longitude": 138.937669,
+      "parking": "駐車場があります。手前に急な坂があります。",
+      "illustration": "mountain",
+      "google_place_id": "ChIJ3ZGysM-n9V8RR9Vcgx9ELVQ"
+    }
+  ],
+  "riders": {
+    "sample_nao": "ナオ",
+    "sample_miki": "ミキ",
+    "sample_kei": "ケイ"
+  },
+  "posts": [
+    {
+      "hours": 1,
+      "author": "sample_nao",
+      "spot": "kakudahama",
+      "body": "海沿いを走ったあと、浜まで歩いて灯台を見てきました。風が強かったので早めに切り上げました。"
+    },
+    {
+      "hours": 4,
+      "author": "sample_miki",
+      "spot": "sorairo-kugami",
+      "body": "燕方面へ向かう途中、足湯で休みました。長く走る日もここで一度休憩すると楽でした。"
+    },
+    {
+      "hours": 18,
+      "author": "sample_kei",
+      "spot": "tsubame-coffee",
+      "body": "昼すぎにコーヒーを飲んで、次に寄る場所を決めました。店内の本棚も見てきました。"
+    },
+    {
+      "hours": 28,
+      "author": "sample_miki",
+      "spot": "jonnobikan",
+      "body": "帰りに温泉へ寄りました。予備の靴下を持っていったので、湯上がりに履き替えられました。"
+    },
+    {
+      "hours": 42,
+      "author": "sample_nao",
+      "spot": "happodai",
+      "body": "開場期間を確認してから立ち寄りました。停めてから広場を散策しました。"
+    },
+    {
+      "hours": 58,
+      "author": "sample_kei",
+      "spot": null,
+      "body": "次は燕から海側へ走る予定です。途中で休めそうな場所を二つ保存しました。"
+    }
+  ],
+  "search_terms": {
+    "角田浜": 26,
+    "道の駅": 21,
+    "新潟市": 16,
+    "温泉": 13,
+    "カフェ": 11,
+    "八方台": 7,
+    "燕市": 5
+  }
+}

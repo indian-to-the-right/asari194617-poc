@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>よりみちライドにログインする</title>
+    <style>{{.Style}}</style>
+  </head>
+  <body>
+    <main>
+      <h1>よりみちライドにログインする</h1>
+      <p id="instructions">受信したメールからログイン用のリンクを開いてください。</p>
+      <a id="open-app" rel="noreferrer" hidden>よりみちライドを開く</a>
+      {{if .WebURL}}<a id="open-web" rel="noreferrer" href="{{.WebURL}}" hidden>ブラウザーで続ける</a>{{end}}
+      <noscript><p>ブラウザーでJavaScriptを有効にしてから、もう一度リンクを開いてください。</p></noscript>
+    </main>
+    <script>{{.Script}}</script>
+  </body>
+</html>

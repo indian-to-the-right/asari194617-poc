@@ -16,7 +16,7 @@
 
 ## APIとデータの流れ
 
-ExpoアプリがFastAPIにアクセスし、FastAPIがSQLAlchemy経由でMariaDBを読み書きします。Alembicがスキーマを管理します。
+Expo アプリが Go API にアクセスします。Go API は `database/sql` 経由で MariaDB を読み書きし、同じバイナリの `migrate` コマンドが SQL マイグレーションを適用します。
 
 | 操作 | API |
 | --- | --- |

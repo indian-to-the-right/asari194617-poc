@@ -165,7 +165,11 @@ compose run --rm --no-deps --pull never migrate
 compose run --rm --no-deps --pull never seed
 
 activate_api() {
-  API_IMAGE="$images:$1" compose up -d --no-deps --no-build --pull never --wait --wait-timeout 90 api &&
+  local sha=$1
+  local files=$2
+  API_IMAGE="$images:$sha" docker compose --env-file "$configuration/runtime.env" \
+    --file "$files/compose.yml" --file "$files/compose.production.yml" \
+    up -d --no-deps --no-build --pull never --wait --wait-timeout 90 api &&
     curl --fail --silent --show-error --max-time 5 \
       --output /dev/null http://127.0.0.1:18097/healthz
 }
@@ -179,10 +183,13 @@ record_switch() {
 # Persist the guard before replacing the running container, including across interruptions.
 mkdir -p failed-deployments
 record_switch pending
-if ! activate_api "$commit"; then
+if ! activate_api "$commit" "$configuration"; then
   rollback=unavailable
   if [[ -n "$previous" ]]; then
-    if activate_api "$previous"; then
+    # Use the prior revision's container command and health checks with its image.
+    mkdir -p "$release/previous"
+    if git -C source.git archive "$previous" compose.yml compose.production.yml | tar -x -C "$release/previous" &&
+       activate_api "$previous" "$release/previous"; then
       rollback=restored
     else
       rollback=failed

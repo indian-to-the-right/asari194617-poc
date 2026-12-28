@@ -5,8 +5,11 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 sandbox=$(mktemp -d)
 trap 'rm -rf -- "$sandbox"' EXIT
 state="$sandbox/state"
-mkdir -p "$state/source.git" "$sandbox/config"
+mkdir -p "$state/source.git" "$sandbox/config" "$sandbox/previous"
 cp "$root/compose.yml" "$root/compose.production.yml" "$sandbox/config/"
+cp "$sandbox/config/"*.yml "$sandbox/previous/"
+printf '# Previous revision health check
+' >>"$sandbox/previous/compose.yml"
 # shellcheck disable=SC2016
 sed -e 's|^project=.*|project="$sandbox/state"|' \
     -e 's|^configuration=.*|configuration="$sandbox/config"|' \
@@ -17,7 +20,12 @@ git() {
   case "$3" in
     fetch|merge-base) : ;;
     rev-parse) echo "$target" ;;
-    archive) tar -cf - -C "$sandbox/config" "${@:5}" ;;
+    archive)
+      if [[ "$4" == "$target" ]]; then
+        tar -cf - -C "$sandbox/config" "${@:5}"
+      else
+        tar -cf - -C "$sandbox/previous" "${@:5}"
+      fi ;;
     *) return 1 ;;
   esac
 }
@@ -45,6 +53,14 @@ docker() {
       '{"org.opencontainers.image.source":$source,"org.opencontainers.image.revision":$revision}'
   fi
   if [[ "$*" == *' up '*' api' ]]; then
+    if [[ "${API_IMAGE#*:}" != "$target" ]]; then
+      [[ "$*" == *'/previous/compose.yml '* ]] || return 1
+      for argument in "$@"; do
+        if [[ "$argument" == */previous/compose.yml ]]; then
+          grep -q 'Previous revision health check' "$argument" || return 1
+        fi
+      done
+    fi
     echo "${API_IMAGE#*:}" > running
     cat running >> switches
     [[ ! -f "$sandbox/compose-fails" ]] || return 1

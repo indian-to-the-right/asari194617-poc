@@ -4,7 +4,7 @@
 
 ## ローカルで起動する
 
-Docker Compose v2.24.4 以降、Node.js 24、npm を用意します。リポジトリのルートで FastAPI と MariaDB を起動すると、マイグレーションを適用し、サンプルデータと開発用のメール受信箱を用意します。
+Docker Compose v2.24.4 以降、Node.js 24、npm を用意します。リポジトリのルートで Go API と MariaDB を起動すると、マイグレーションを適用し、サンプルデータと開発用のメール受信箱を用意します。
 
 ```sh
 cp .env.example .env
@@ -27,10 +27,8 @@ npm run web
 
 ```sh
 cd api
-uv sync --locked
-uv run ruff check .
-uv run ruff format --check .
-uv run pytest --cov=app
+go vet ./...
+go test -race ./...
 ```
 
 ```sh
@@ -43,7 +41,7 @@ npm run test:coverage
 
 Vitest は `mobile/src` の `.test.ts` と `.test.tsx` を実行します。カバレッジの集計対象は [Vitest の設定](mobile/vitest.config.mts) に記載しています。
 
-作業用のブランチと worktree で実装とテストを行い、`git commit -S` で GPG 署名します。iPhoneでの確認はコミットSHA、ネイティブ構成の変更点、操作手順と期待結果を添えて確認用チャットへ1件依頼します。PR 上で `api`、`mobile`、`mariadb` の3つが通ったことを確認してからマージします。CI は API とモバイルの対象モジュールに80%のカバレッジを要求します。マージ後は、`main` のCIが通ったコミットを本番ホストが取得して配信します。
+作業用のブランチと worktree で実装とテストを行い、`git commit -S` で GPG 署名します。iPhoneでの確認はコミットSHA、ネイティブ構成の変更点、操作手順と期待結果を添えて確認用チャットへ1件依頼します。PR 上で `api`、`mobile`、`mariadb` の3つが通ったことを確認してからマージします。CI では Go の単体・MariaDB 統合テストを実行し、モバイルの対象モジュールに80%のカバレッジを要求します。マージ後は、`main` のCIが通ったコミットを本番ホストが取得して配信します。
 
 ## 関連ドキュメント
 
