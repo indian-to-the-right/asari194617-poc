@@ -1,6 +1,6 @@
 # APIをCloudflareのDNSで公開する
 
-Cloudflareの `asari194617.com` ゾーンに `api.geek-poc.asari194617.com` 専用のレコードを作ります。公開HTTPSは `mirai-sv-codex` の既存nginxが受け付け、FastAPIへ `127.0.0.1:18097` で転送します。MariaDBはComposeの内部ネットワークを使います。
+Cloudflareの `asari194617.com` ゾーンに `api.geek-poc.asari194617.com` 専用のレコードを作ります。公開HTTPSは `mirai-sv-codex` の既存nginxが受け付け、Go APIへ `127.0.0.1:18097` で転送します。MariaDBはComposeの内部ネットワークを使います。
 
 このホスト名はゾーンの2階層下にあります。Cloudflareの完全セットアップにおけるUniversal SSLがカバーする範囲は、ゾーンのルートと1階層目のサブドメインまでです。DNSを管理するレコードのプロキシを無効にし、nginxにLet's Encryptの証明書を設定します。[CloudflareのUniversal SSLの制限](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/)
 

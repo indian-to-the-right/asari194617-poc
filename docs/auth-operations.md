@@ -37,7 +37,7 @@ RESEND_API_KEY=<発行した送信専用キー>
 FORWARDED_ALLOW_IPS=<geek-poc_defaultのIPv4ゲートウェイ>
 ```
 
-別途 HTTPS の Web アプリを配信した場合は、`EMAIL_WEB_APP_ORIGIN` と `CORS_ORIGINS` にそのオリジンを設定できます。`APPLE_TEAM_ID` はアプリをコード署名した Apple Developer チームと合わせます。`FORWARDED_ALLOW_IPS` は `sudo -n docker network inspect geek-poc_default --format '{{(index .IPAM.Config 0).Gateway}}'` で取得した IP を1つ設定します。nginx は転送元 IP を自身の接続情報で上書きし、Uvicorn はこのゲートウェイからの転送ヘッダーだけを信頼します。[Uvicorn のプロキシ設定](https://uvicorn.dev/deployment/#proxies-and-forwarded-headers)
+別途 HTTPS の Web アプリを配信した場合は、`EMAIL_WEB_APP_ORIGIN` と `CORS_ORIGINS` にそのオリジンを設定できます。`APPLE_TEAM_ID` はアプリをコード署名した Apple Developer チームと合わせます。`FORWARDED_ALLOW_IPS` は `sudo -n docker network inspect geek-poc_default --format '{{(index .IPAM.Config 0).Gateway}}'` で取得した IP を1つ設定します。nginx は転送元 IP を自身の接続情報で上書きし、Go API はこのゲートウェイからの転送ヘッダーだけを信頼します。
 
 新規ホストでは、設定ファイルを生成するために承認済みリビジョンで `sudo -n bash deploy/install.sh` を一度実行します。必須設定を入力するまでは Compose の検証で停止します。ネットワークがまだない場合は `FORWARDED_ALLOW_IPS=127.0.0.1` を一時設定し、Compose の `db` サービスだけを起動してゲートウェイを取得します。API を公開する前に取得した IP へ置き換えます。
 

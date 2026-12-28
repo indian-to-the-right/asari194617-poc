@@ -1,1 +1,0 @@
-"""Yorimichi Ride API."""

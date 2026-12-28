@@ -4,8 +4,8 @@
 
 ## 写真の利用を有効にします
 
-1. 対象プロジェクトで Places API (New) を有効にします。請求先と料金を確認して、専用のサーバーキーを発行します。API 制限を Places API (New) に絞り、固定の送信元 IP がある場合はキーの利用元も制限します。キーは FastAPI の `GOOGLE_PLACES_API_KEY` に設定します。アプリに埋め込む環境変数や Git には含めません。
-2. DB をマイグレーションし、`python -m app.seed` を実行します。新規 DB では、実在施設と照合した新潟のサンプル5件に Place ID を設定します。既存 DB では初期データの施設情報と完全に一致するレコードが1件だけあり、Place ID が未設定の場合に一度だけ補います。角田浜は新潟市観光ガイドが掲載する角田浜海水浴場、じょんのび館は温泉施設の ID を使います。追加のスポットには実在施設を照合して `spots.google_place_id` を設定します。登録済みの ID を解除する場合は `NULL` に戻します。 [Place ID の検索と取得方法](https://developers.google.com/maps/documentation/places/web-service/place-id) [角田浜海水浴場の公式案内](https://www.nvcb.or.jp/spot/detail_1223.html)
+1. 対象プロジェクトで Places API (New) を有効にします。請求先と料金を確認して、専用のサーバーキーを発行します。API 制限を Places API (New) に絞り、固定の送信元 IP がある場合はキーの利用元も制限します。キーは Go API の `GOOGLE_PLACES_API_KEY` に設定します。アプリに埋め込む環境変数や Git には含めません。
+2. Compose の `migrate` と `seed` サービスを実行します。新規 DB では、実在施設と照合した新潟のサンプル5件に Place ID を設定します。既存 DB では初期データの施設情報と完全に一致するレコードが1件だけあり、Place ID が未設定の場合に一度だけ補います。角田浜は新潟市観光ガイドが掲載する角田浜海水浴場、じょんのび館は温泉施設の ID を使います。追加のスポットには実在施設を照合して `spots.google_place_id` を設定します。登録済みの ID を解除する場合は `NULL` に戻します。 [Place ID の検索と取得方法](https://developers.google.com/maps/documentation/places/web-service/place-id) [角田浜海水浴場の公式案内](https://www.nvcb.or.jp/spot/detail_1223.html)
 3. `GOOGLE_PLACES_MONTHLY_REQUEST_LIMIT` にこの API が許容する Google への月間リクエスト数を設定します。既定は 40 です。0 または 1 を設定すると写真は無効になります。
 4. 写真を表示するスポットを開き、画像に対応する Google Maps のリンクと、提供された撮影者名、プロフィールリンク、アイコンが表示されることを確認します。
 
